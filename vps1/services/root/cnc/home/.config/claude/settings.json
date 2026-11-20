@@ -17,6 +17,11 @@
   "preferredNotifChannel": "auto",
   "autoContinueAtUsageLimit": true,
   "inputNeededNotifEnabled": true,
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "includeCoAuthoredBy": false,
   "env": {
     "DISABLE_AUTOUPDATER": "1"
   },

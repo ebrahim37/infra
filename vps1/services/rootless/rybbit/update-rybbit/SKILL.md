@@ -10,4 +10,5 @@ description: Update the Rybbit Podman Quadlets in the parent directory from thei
 2. Get `tag_name` from `https://api.github.com/repos/rybbit-io/rybbit/releases/latest` and keep the exact `vX.Y.Z` tag rather than `latest`.
 3. Fetch and diff `https://raw.githubusercontent.com/rybbit-io/rybbit/refs/tags/<tag>/docker-compose.yml` for the current and target tags.
 4. Map every relevant Compose change into the existing Quadlets, including supporting image pins, environment, commands, health checks, dependencies, and ClickHouse configs. Preserve local ports, paths, secrets, rootless networking, and other intentional adaptations.
-5. Report changes made.
+5. If `../WARNING.md` exists, follow its "When updating Rybbit" steps for the local patches: remove them if the target release includes the fix, otherwise regenerate them for the target tag. Never bump the tag with stale overrides still mounted.
+6. Report changes made.
