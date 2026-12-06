@@ -13,6 +13,10 @@ first=1
 for dev in /sys/class/net/e*; do
 	[ -e "$dev" ] || continue
 	dev=${dev##*/} dhcp=1
+	# The sysctl default for new interfaces (2 in sysctl.d/10-infra.conf: SLAAC despite forwarding)
+	# never reaches these: they exist before rc loads it.
+	ra=/proc/sys/net/ipv6/conf
+	[ ! -e "$ra/$dev" ] || cat "$ra/default/accept_ra" > "$ra/$dev/accept_ra"
 	ip link set "$dev" up
 	if [ -n "$first" ]; then
 		first=

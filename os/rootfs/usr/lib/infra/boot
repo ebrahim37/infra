@@ -66,7 +66,8 @@ stage() {
 	kver=$(ls "$root/lib/modules")
 	features="base ext4 cryptsetup scsi usb mmc nvme virtio ata infra"
 	[ "$BOOT" = rpi ] && features="$features infra-rpi"
-	case " $CMDLINE " in *" infra.key=remote "*) features="$features infra-remote" ;; esac
+	# Only a remote-unlock root has a boot key (see os/build-root).
+	[ ! -f "$root/etc/infra/boot-identity" ] || features="$features infra-remote"
 	dir=$out/r$id
 	rm -rf "$dir.new"
 	mkdir -p "$dir.new"
@@ -74,8 +75,9 @@ stage() {
 	cp "$root"/boot/vmlinuz-* "$dir.new/"
 	echo "$CMDLINE panic=10 infra.root=$id $data" > "$dir.new/cmdline.txt"
 	if [ "$BOOT" = rpi ]; then
-		# Firmware files are shared; device trees and overlays live under os_prefix.
-		cp "$root"/boot/*.elf "$root"/boot/*.dat "$root"/boot/bootcode.bin "$out/" 2>/dev/null || true
+		# Firmware files are shared; device trees and overlays live under os_prefix. A Pi 4 loads only
+		# start4.elf and fixup4.dat (bootcode.bin is in its EEPROM).
+		cp "$root"/boot/start4.elf "$root"/boot/fixup4.dat "$out/"
 		cp "$root"/boot/bcm2711-*.dtb "$dir.new/"
 		cp -r "$root"/boot/overlays "$dir.new/"
 		printf '%s\n' '[all]' 'arm_64bit=1' "os_prefix=r$id/" "kernel=$(cd "$root/boot" && ls vmlinuz-*)" \

@@ -7,3 +7,5 @@ cmdline = "infra.key=remote"
 # IPv4 comes from DHCP; IPv6 is static.
 ip = ["2a0a:4cc0:2000:9c0b::1/64 fe80::1"]
 dns = ["1.1.1.1", "1.0.0.1"]
+# IPv6 is static: no router advertisements (another VPS on the segment could send some).
+sysctl = { "net.ipv6.conf.default.accept_ra" = 0 }

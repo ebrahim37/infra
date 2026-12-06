@@ -136,8 +136,8 @@ Logs: `infra <host> logs <container> [-f]` (container output, on disk, 10 MiB pe
 file only you can read, in tmpfs (`/dev/shm`) removed when the editor exits. Copies the editor makes
 itself are up to its config, as with `pass`: the cnc's vim and neovim configs keep no swap, undo or
 backup file and no viminfo/shada for files in `/dev/shm`; add the same to your own editor's config
-(see `shared/cnc/common/vimrc` and `.config/nvim/lua/opts.lua`). Saving encrypts every `enc_*` value (a one-line string set as `enc_x = "..."`
-directly in a `[section]`; newlines as `\n`) on its own, with ChaCha20-Poly1305 under a key derived
+(see `shared/cnc/common/vimrc` and `.config/nvim/lua/opts.lua`). Saving encrypts every `enc_*` value (a string set as `enc_x = "..."` at the start
+of a line, directly in a `[section]`) on its own, with ChaCha20-Poly1305 under a key derived
 from the client key, bound to its `section.key`; one written any other way is refused, so it never
 stays plain text. Declarations use `enc_x` as `{{ section.x }}`, which marks what uses it as secret.
 For scripts and agents, which should not read secrets: `infra secrets encrypt` encrypts the plain

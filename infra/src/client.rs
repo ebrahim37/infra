@@ -220,7 +220,7 @@ fn bundle(repo: &Repo, host: &str, contexts_for: &[String]) -> Result<Vec<u8>> {
     let manifest = Manifest { host: host.into(), sources };
     let text = std::fs::read_to_string(repo.root.join("secrets.toml"))?;
     secrets::check(&text)?;
-    let portion = secrets::portion(&text, host);
+    let portion = secrets::portion(&text, host)?;
     crate::spec::check(&manifest, &portion)?;
     append(&mut b, "manifest.json", &serde_json::to_vec(&manifest)?, 0o644);
     append(&mut b, "secrets.toml", portion.as_bytes(), 0o600);

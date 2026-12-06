@@ -1,10 +1,14 @@
 // secrets.toml: sections of string values, kept in git. The value of every `enc_*` key is stored as
 // "ENC[hex(nonce, ciphertext, tag)]": ChaCha20-Poly1305 under a key derived from the client key
 // (net::secrets_key), with its path (section.key) as associated data, so values cannot be moved.
+// Edits replace only those values in the text (found by the TOML parser, with their positions), so
+// comments, layout and the ciphertext of unchanged values stay as they are.
 use crate::net::{hex, unhex};
 use crate::Result;
 use ring::aead::{Aad, LessSafeKey, Nonce};
 use std::collections::HashMap;
+use std::ops::Range;
+use toml::de::{DeTable, DeValue};
 
 fn cipher(key: &str) -> Result<LessSafeKey> {
     let key = unhex(key)?;
@@ -35,60 +39,75 @@ fn open(key: &LessSafeKey, path: &str, value: &str) -> Option<Result<String>> {
     })())
 }
 
-/// The lines of `text`, each with the `[section]` it is in.
-fn sections(text: &str) -> impl Iterator<Item = (String, &str)> {
-    let mut section = String::new();
-    text.lines().map(move |line| {
-        if let Some(s) = line.trim().strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = s.trim().to_string();
-        }
-        (section.clone(), line)
-    })
+/// An `enc_*` value of secrets.toml: its path (section.key), the lines it takes (from its key's line
+/// to the end of its value's, newline included), where its value is, and the value.
+struct Enc {
+    path: String,
+    lines: Range<usize>,
+    span: Range<usize>,
+    value: String,
 }
 
-/// Rewrites the value of every `enc_*` line of `text` with `f(path, value)`. Values must be
-/// one-line strings (newlines as \n).
-fn map(text: &str, mut f: impl FnMut(&str, String) -> Result<String>) -> Result<String> {
-    let mut out = String::new();
-    for (section, line) in sections(text) {
-        let t = line.trim();
-        if let Some((k, _)) = t.split_once('=').filter(|(k, _)| k.trim().starts_with("enc_")) {
-            let path = format!("{section}.{}", k.trim());
-            let value = toml::from_str::<toml::Table>(t).ok().and_then(|t| Some(t.values().next()?.as_str()?.to_string()));
-            let value = value.ok_or(format!("{path}: expected a one-line string"))?;
-            let indent = &line[..line.len() - line.trim_start().len()];
-            out += &format!("{indent}{} = {}\n", k.trim(), quote(&f(&path, value)?));
-            continue;
-        }
-        out += line;
-        out.push('\n');
-    }
-    Ok(out)
+/// The start of the line holding `pos`, and the end of the one holding `end` (after its newline).
+fn lines(text: &str, pos: usize, end: usize) -> Range<usize> {
+    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    start..text[end..].find('\n').map_or(text.len(), |i| end + i + 1)
 }
 
-/// Refuses a secrets.toml with an `enc_` value that is not encrypted: `map` only sees plain
-/// `enc_x = "..."` lines directly in a [section], so one written any other way (quoted or dotted
-/// key, inline table, nested section) would stay plain text.
-pub fn check(text: &str) -> Result<()> {
-    fn walk(path: &str, depth: usize, v: &toml::Value) -> Result<()> {
-        let items: Vec<(String, &toml::Value)> = match v {
-            toml::Value::Table(t) => t.iter().map(|(k, v)| (k.clone(), v)).collect(),
-            toml::Value::Array(a) => a.iter().map(|v| (String::new(), v)).collect(),
+/// The `enc_*` values of `text`, in order. Each must be a string set as `enc_x = ...` at the start
+/// of a line in a [section] (not as a dotted key or in an inline table), so that the lines `portion`
+/// removes hold that value alone.
+fn values(text: &str) -> Result<Vec<Enc>> {
+    fn walk(text: &str, path: &str, depth: usize, v: &DeValue, out: &mut Vec<Enc>) -> Result<()> {
+        let items: Vec<_> = match v {
+            DeValue::Table(t) => t.iter().map(|(k, v)| (Some(k), v)).collect(),
+            DeValue::Array(a) => a.iter().map(|v| (None, v)).collect(),
             _ => return Ok(()),
         };
         for (k, v) in items {
-            let p = if k.is_empty() { path.to_string() } else if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
-            if k.starts_with("enc_") && depth == 1 && v.as_str().is_some_and(|s| !s.starts_with("ENC[")) {
-                return Err(format!("{p} is not encrypted: run `infra secrets encrypt`").into());
+            let p = match k {
+                Some(k) if path.is_empty() => k.get_ref().to_string(),
+                Some(k) => format!("{path}.{}", k.get_ref()),
+                None => path.to_string(),
+            };
+            match (k, v.get_ref()) {
+                (Some(k), value) if k.get_ref().starts_with("enc_") => {
+                    let DeValue::String(s) = value else { return Err(format!("{p}: an enc_ value must be a string").into()) };
+                    let lines = lines(text, k.span().start, v.span().end);
+                    if depth != 1 || !text[lines.start..k.span().start].trim().is_empty() {
+                        return Err(format!("{p}: set an enc_ value as enc_name = \"...\" on its own line, directly in a [section]").into());
+                    }
+                    out.push(Enc { path: p, lines, span: v.span(), value: s.to_string() });
+                }
+                _ => walk(text, &p, depth + 1, v.get_ref(), out)?,
             }
-            if k.starts_with("enc_") && !(depth == 1 && v.is_str()) {
-                return Err(format!("{p}: an enc_ value must be a one-line string, set as enc_name = \"...\" directly in a [section]").into());
-            }
-            walk(&p, depth + 1, v)?;
         }
         Ok(())
     }
-    walk("", 0, &toml::Value::Table(text.parse()?))
+    let doc = DeTable::parse(text).map_err(|e| format!("secrets.toml: {e}"))?;
+    let mut out = vec![];
+    walk(text, "", 0, &DeValue::Table(doc.into_inner()), &mut out)?;
+    out.sort_by_key(|e| e.span.start);
+    Ok(out)
+}
+
+/// Replaces the value of every `enc_*` key of `text` with `f(path, value)`.
+fn map(text: &str, mut f: impl FnMut(&str, String) -> Result<String>) -> Result<String> {
+    let (mut out, mut at) = (String::new(), 0);
+    for e in values(text)? {
+        out += &text[at..e.span.start];
+        out += &quote(&f(&e.path, e.value)?);
+        at = e.span.end;
+    }
+    Ok(out + &text[at..])
+}
+
+/// Refuses a secrets.toml with an `enc_` value that is not encrypted or not set as `values` needs.
+pub fn check(text: &str) -> Result<()> {
+    match values(text)?.into_iter().find(|e| !e.value.starts_with("ENC[")) {
+        Some(e) => Err(format!("{} is not encrypted: run `infra secrets encrypt`", e.path).into()),
+        None => Ok(()),
+    }
 }
 
 fn quote(s: &str) -> String {
@@ -114,13 +133,9 @@ pub fn decrypt(text: &str, key: &str) -> Result<String> {
 /// change keep their ciphertext from `old`, so diffs show only what changed.
 pub fn encrypt(plain: &str, old: &str, key: &str) -> Result<String> {
     let key = cipher(key)?;
-    let mut kept = HashMap::new();
-    map(old, |path, v| {
-        if let Some(Ok(p)) = open(&key, path, &v) {
-            kept.insert(path.to_string(), (p, v.clone()));
-        }
-        Ok(v)
-    })?;
+    let kept: HashMap<String, (String, String)> = values(old)?.into_iter()
+        .filter_map(|e| Some((e.path.clone(), (open(&key, &e.path, &e.value)?.ok()?, e.value))))
+        .collect();
     let sealed = map(plain, |path, v| match kept.get(path) {
         _ if v.starts_with("ENC[") => Ok(v),
         Some((p, sealed)) if *p == v => Ok(sealed.clone()),
@@ -130,22 +145,30 @@ pub fn encrypt(plain: &str, old: &str, key: &str) -> Result<String> {
     Ok(sealed)
 }
 
-/// Sets `path` (section.enc_name) to `value`, encrypted: its line is replaced, or one is added at
-/// the end of its section (or of the file, in a new section).
+/// Sets `path` (section.enc_name) to `value`, encrypted: its value is replaced, or a line is added
+/// after its section's last value (or header), or at the end of the file in a new section.
 pub fn set(text: &str, path: &str, value: &str, key: &str) -> Result<String> {
     let (section, name) = path.split_once('.').filter(|(_, n)| n.starts_with("enc_") && !n.contains('.')).ok_or("expected section.enc_name")?;
-    let line = format!("{name} = {}", quote(&seal(&cipher(key)?, path, value)?));
-    let mut lines: Vec<String> = text.lines().map(String::from).collect();
-    // The section's lines (its header first), without blank ones.
-    let own: Vec<usize> = sections(text).enumerate().filter(|(_, (s, l))| s == section && !l.trim().is_empty()).map(|(i, _)| i).collect();
-    match own.iter().find(|i| lines[**i].split_once('=').is_some_and(|(k, _)| k.trim() == name)) {
-        Some(&i) => lines[i] = line,
-        None => match own.last() {
-            Some(&i) => lines.insert(i + 1, line),
-            None => lines.extend([String::new(), format!("[{section}]"), line]),
-        },
-    }
-    let out = lines.join("\n") + "\n";
+    let sealed = quote(&seal(&cipher(key)?, path, value)?);
+    let out = if let Some(e) = values(text)?.into_iter().find(|e| e.path == path) {
+        format!("{}{sealed}{}", &text[..e.span.start], &text[e.span.end..])
+    } else {
+        let doc = DeTable::parse(text).map_err(|e| format!("secrets.toml: {e}"))?;
+        // A [section]'s value spans its header; its subsections' headers (also tables) come later.
+        let found = doc.get_ref().iter().find(|(k, _)| k.get_ref() == section).map(|(_, v)| match v.get_ref() {
+            DeValue::Table(t) => t.values().filter(|v| !(matches!(v.get_ref(), DeValue::Table(_)) && text[v.span()].starts_with('[')))
+                .map(|v| v.span().end).max().unwrap_or(v.span().end),
+            _ => v.span().end,
+        });
+        match found {
+            Some(end) => {
+                let at = lines(text, end, end).end;
+                let nl = if text[..at].ends_with('\n') { "" } else { "\n" };
+                format!("{}{nl}{name} = {sealed}\n{}", &text[..at], &text[at..])
+            }
+            None => format!("{}\n\n[{section}]\n{name} = {sealed}\n", text.trim_end()),
+        }
+    };
     check(&out)?;
     Ok(out)
 }
@@ -161,9 +184,14 @@ pub fn rekey(text: &str, old: &str, new: &str) -> Result<String> {
 
 /// What a host gets of secrets.toml: every plain value (declarations may use other hosts' ones),
 /// but the encrypted values of `[shared]` and its own section only.
-pub fn portion(text: &str, host: &str) -> String {
-    sections(text)
-        .filter(|(section, line)| !line.trim().starts_with("enc_") || section == "shared" || section == host)
-        .map(|(_, line)| format!("{line}\n"))
-        .collect()
+pub fn portion(text: &str, host: &str) -> Result<String> {
+    let (mut out, mut at) = (String::new(), 0);
+    for e in values(text)? {
+        let section = e.path.split_once('.').map_or("", |(s, _)| s);
+        if section != "shared" && section != host {
+            out += &text[at..e.lines.start];
+            at = e.lines.end;
+        }
+    }
+    Ok(out + &text[at..])
 }

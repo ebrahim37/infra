@@ -151,31 +151,41 @@ fn vars(secrets: &str, host: &str) -> Result<Value> {
     table(&crate::secrets::decrypt(&text, key.trim())?, host)
 }
 
-/// Replaces `{{ section.key }}` with values from secrets.toml. `x` refers to the encrypted `enc_x`
-/// (unless there is a plain `x`); using one marks the result as secret. Other `{{ ... }}` text is
-/// left alone.
+/// Whether `{{ inner }}` names a secrets.toml value (section.key, any case), not other template
+/// text such as Go's `{{ .Field }}`.
+fn is_var(inner: &str) -> bool {
+    inner.contains('.') && !inner.starts_with('.') && inner.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+}
+
+/// The value of `section.key`; `x` refers to the encrypted `enc_x` (unless there is a plain `x`),
+/// and using one marks the result as secret. An unknown section or key is an error.
+fn lookup(inner: &str, vars: &Value, secret: &mut bool) -> Result<String> {
+    let (path, last) = inner.rsplit_once('.').unwrap_or(("", inner));
+    let section = path.split('.').fold(Some(vars), |v, k| v.and_then(|v| v.get(k)));
+    let value = section.and_then(|s| {
+        s.get(last).map(|v| (v, last.starts_with("enc_"))).or_else(|| Some((s.get(format!("enc_{last}"))?, true)))
+    });
+    match value {
+        Some((Value::String(s), enc)) => {
+            *secret |= enc;
+            Ok(s.clone())
+        }
+        Some((v @ (Value::Number(_) | Value::Bool(_)), _)) => Ok(v.to_string()),
+        _ => Err(format!("undefined variable {inner}").into()),
+    }
+}
+
+/// Replaces `{{ section.key }}` with values from secrets.toml (see lookup). Other `{{ ... }}` text
+/// is left alone.
 fn render(text: &str, vars: &Value, secret: &mut bool) -> Result<String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find("{{") {
         let Some(len) = rest[start..].find("}}") else { break };
         let inner = rest[start + 2..start + len].trim();
-        let is_var = inner.contains('.') && !inner.starts_with('.') && inner.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'.');
         out.push_str(&rest[..start]);
-        if is_var {
-            let (path, last) = inner.rsplit_once('.').unwrap();
-            let section = path.split('.').fold(Some(vars), |v, k| v.and_then(|v| v.get(k)));
-            let value = section.and_then(|s| {
-                s.get(last).map(|v| (v, last.starts_with("enc_"))).or_else(|| Some((s.get(format!("enc_{last}"))?, true)))
-            });
-            match value {
-                Some((Value::String(s), enc)) => {
-                    out.push_str(s);
-                    *secret |= enc;
-                }
-                Some((v @ (Value::Number(_) | Value::Bool(_)), _)) => out.push_str(&v.to_string()),
-                _ => return Err(format!("undefined variable {inner}").into()),
-            }
+        if is_var(inner) {
+            out.push_str(&lookup(inner, vars, secret)?);
         } else {
             out.push_str(&rest[start..start + len + 2]);
         }
@@ -231,9 +241,8 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             }
             "secret" => {
                 for spec in strings(value, key)? {
-                    let (var, dst) = spec.split_once(':').ok_or("secret: expected section.name:/container/path")?;
-                    let mut s = false;
-                    let data = render(&format!("{{{{ {var} }}}}"), vars, &mut s)?;
+                    let (var, dst) = spec.split_once(':').filter(|(v, _)| is_var(v)).ok_or(format!("secret '{spec}': expected section.name:/container/path"))?;
+                    let data = lookup(var, vars, &mut false)?;
                     // Named by its whole container path: two secrets may share a file name.
                     let path = dst.strip_prefix('/').filter(|p| clean(p)).ok_or(format!("secret '{spec}': expected an absolute path"))?;
                     c.args.push(format!("--volume={}:{dst}:ro", host_path(true, name, path)));

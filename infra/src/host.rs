@@ -576,7 +576,6 @@ fn rekey(src: &str) -> Result<()> {
         run(Command::new("/usr/lib/infra/boot").args(["luks", &format!("{src}/luks")]))?;
     }
     let boot_key = std::fs::read(format!("{src}/boot-identity"))?;
-    let remote = host_env("CMDLINE").is_some_and(|c| value(c.split_whitespace(), "infra.key").as_deref() == Some("remote"));
     let mut restage = vec![];
     for r in &roots {
         // A build that was cut short (its client hung up) has none; the next commit removes it.
@@ -584,8 +583,9 @@ fn rekey(src: &str) -> Result<()> {
             continue;
         }
         std::fs::copy(format!("{src}/clients"), format!("/data/roots/{r}/etc/infra/clients"))?;
+        // Only remote-unlock roots have one (see os/build-root).
         let path = format!("/data/roots/{r}/etc/infra/boot-identity");
-        if remote && std::fs::read(&path).ok() != Some(boot_key.clone()) {
+        if std::fs::read(&path).is_ok_and(|k| k != boot_key) {
             write_private(&path, &boot_key)?;
             if *r >= current {
                 restage.push(r);
@@ -612,14 +612,19 @@ fn rekey(src: &str) -> Result<()> {
         run(Command::new("chown").args(["-R", "1000:1000", "/data/infra/config"]))?;
     }
     for r in restage {
-        if *r == current {
-            run(Command::new("/usr/lib/infra/boot").args(["stage", "/", &current]))?;
-        } else {
-            let root = format!("/data/roots/{r}");
-            run(Command::new(format!("{root}/usr/lib/infra/boot")).args(["stage", &root, r, "try"]))?;
-        }
+        restage_root(r, &current)?;
     }
     Ok(())
+}
+
+/// Rebuilds root `r`'s boot files, e.g. a remote-unlock initramfs, which holds the root's boot key
+/// and infra binary: the running root `current` as the default, another one as the staged trial.
+fn restage_root(r: &str, current: &str) -> Result<()> {
+    if r == current {
+        return run(Command::new("/usr/lib/infra/boot").args(["stage", "/", current]));
+    }
+    let root = format!("/data/roots/{r}");
+    run(Command::new(format!("{root}/usr/lib/infra/boot")).args(["stage", &root, r, "try"]))
 }
 
 /// Unpacks the client's bundle (stdin, at most `limit` bytes) into `dir`, made afresh with `mode`,
@@ -750,6 +755,14 @@ pub fn local(args: &[String]) -> i32 {
                 std::fs::write(format!("{path}.new"), &bin)?;
                 std::fs::set_permissions(format!("{path}.new"), std::fs::Permissions::from_mode(0o755))?;
                 std::fs::rename(format!("{path}.new"), path)?;
+                // A remote-unlock initramfs has its own copy, which must speak this binary's protocol.
+                if std::path::Path::new("/etc/infra/boot-identity").exists() {
+                    let current = cmdline("infra.root").ok_or("no infra.root in the kernel cmdline")?;
+                    restage_root(&current, &current)?;
+                }
+                // init restarts both with the new binary. watch only works holding the lock, which
+                // this command holds, so it is stopped between rounds.
+                let _ = Command::new("pkill").args(["-f", "^/usr/bin/infra local watch"]).status();
                 println!("{} infra binary replaced; the daemon restarts in 2s", ui::green("✔"));
                 detach("sleep 2; pkill -f '^/usr/bin/infra daemon'")?;
                 Ok(true)
