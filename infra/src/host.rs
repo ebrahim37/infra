@@ -557,9 +557,14 @@ pub fn daemon(key_file: Option<&String>) -> i32 {
     }
 }
 
-/// The ids of the roots in /data/roots.
-fn roots() -> Result<Vec<String>> {
-    Ok(std::fs::read_dir("/data/roots")?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+/// The ids of the roots in /data/roots: numbers, compared as such.
+fn roots() -> Result<Vec<u32>> {
+    Ok(std::fs::read_dir("/data/roots")?.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect())
+}
+
+/// The running root's id.
+fn current_root() -> Result<u32> {
+    Ok(cmdline("infra.root").and_then(|r| r.parse().ok()).ok_or("no infra.root in the kernel cmdline")?)
 }
 
 /// Applies the host's keys from the client (see client::key_files) in place, for sync, regenerate
@@ -569,15 +574,14 @@ fn roots() -> Result<Vec<String>> {
 /// (client key, host addresses) is added to the cnc's /data/infra/config (uid 1000); nothing there
 /// is deleted.
 fn rekey(src: &str) -> Result<()> {
-    let current = cmdline("infra.root").ok_or("no infra.root in the kernel cmdline")?;
-    let roots = roots()?;
+    let current = current_root()?;
     // By the disk, like boot stage: host.toml's infra.key may have changed since install.
     if std::path::Path::new("/dev/mapper/data").exists() {
         run(Command::new("/usr/lib/infra/boot").args(["luks", &format!("{src}/luks")]))?;
     }
     let boot_key = std::fs::read(format!("{src}/boot-identity"))?;
     let mut restage = vec![];
-    for r in &roots {
+    for r in roots()? {
         // A build that was cut short (its client hung up) has none; the next commit removes it.
         if !std::path::Path::new(&format!("/data/roots/{r}/etc/infra")).is_dir() {
             continue;
@@ -587,7 +591,7 @@ fn rekey(src: &str) -> Result<()> {
         let path = format!("/data/roots/{r}/etc/infra/boot-identity");
         if std::fs::read(&path).is_ok_and(|k| k != boot_key) {
             write_private(&path, &boot_key)?;
-            if *r >= current {
+            if r >= current {
                 restage.push(r);
             }
         }
@@ -612,19 +616,19 @@ fn rekey(src: &str) -> Result<()> {
         run(Command::new("chown").args(["-R", "1000:1000", "/data/infra/config"]))?;
     }
     for r in restage {
-        restage_root(r, &current)?;
+        restage_root(r, current)?;
     }
     Ok(())
 }
 
 /// Rebuilds root `r`'s boot files, e.g. a remote-unlock initramfs, which holds the root's boot key
 /// and infra binary: the running root `current` as the default, another one as the staged trial.
-fn restage_root(r: &str, current: &str) -> Result<()> {
+fn restage_root(r: u32, current: u32) -> Result<()> {
     if r == current {
-        return run(Command::new("/usr/lib/infra/boot").args(["stage", "/", current]));
+        return run(Command::new("/usr/lib/infra/boot").args(["stage", "/", &r.to_string()]));
     }
     let root = format!("/data/roots/{r}");
-    run(Command::new(format!("{root}/usr/lib/infra/boot")).args(["stage", &root, r, "try"]))
+    run(Command::new(format!("{root}/usr/lib/infra/boot")).args(["stage", &root, &r.to_string(), "try"]))
 }
 
 /// Unpacks the client's bundle (stdin, at most `limit` bytes) into `dir`, made afresh with `mode`,
@@ -757,8 +761,8 @@ pub fn local(args: &[String]) -> i32 {
                 std::fs::rename(format!("{path}.new"), path)?;
                 // A remote-unlock initramfs has its own copy, which must speak this binary's protocol.
                 if std::path::Path::new("/etc/infra/boot-identity").exists() {
-                    let current = cmdline("infra.root").ok_or("no infra.root in the kernel cmdline")?;
-                    restage_root(&current, &current)?;
+                    let current = current_root()?;
+                    restage_root(current, current)?;
                 }
                 // init restarts both with the new binary. watch only works holding the lock, which
                 // this command holds, so it is stopped between rounds.
@@ -801,8 +805,7 @@ pub fn local(args: &[String]) -> i32 {
             "podman-service" => Err(podman(true).args(["system", "service", "--time=0"]).exec().into()),
             // Root-only tmpfs: these bundles carry keys.
             "regenerate" => with_bundle("/run/infra/regenerate", 0o700, 1 << 30, |src, _| {
-                let next = roots()?.iter().filter_map(|r| r.parse::<u32>().ok()).max().unwrap_or(0) + 1;
-                let id = format!("{next:03}");
+                let id = (roots()?.into_iter().max().unwrap_or(0) + 1).to_string();
                 let root = format!("/data/roots/{id}");
                 // Keys first: a root that could not be unlocked is never staged.
                 let r = rekey(src)

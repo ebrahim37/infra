@@ -112,10 +112,11 @@ fn add_file(c: &mut Container, f: File) -> Result<()> {
     Ok(())
 }
 
-/// Adds the uploaded `./rel` (a file, or every file under a directory), rendered, to `c`'s files; all
-/// of it is secret if any of it uses an encrypted value. Returns its host path, whether it is secret
-/// and whether it is a directory.
-fn repo_files(c: &mut Container, src: &Source, rel: &str, spec: &str, vars: &Value) -> Result<(String, bool, bool)> {
+/// For a `./rel` spec (volume or env file): adds the uploaded file, or every file under the
+/// directory, rendered, to `c`'s files; all of it is secret if any of it uses an encrypted value.
+/// Returns its host path, whether it is secret and whether it is a directory; None for other specs.
+fn repo_files(c: &mut Container, src: &Source, spec: &str, vars: &Value) -> Result<Option<(String, bool, bool)>> {
+    let Some(rel) = relative(spec)? else { return Ok(None) };
     let (mut out, mut secret) = (vec![], false);
     for (path, text) in src.files.iter().filter(|(p, _)| *p == rel || p.starts_with(&format!("{rel}/"))) {
         let mut s = false;
@@ -129,17 +130,19 @@ fn repo_files(c: &mut Container, src: &Source, rel: &str, spec: &str, vars: &Val
     for f in out {
         add_file(c, File { secret, ..f })?;
     }
-    Ok((host_path(secret, &c.name, rel), secret, dir))
+    Ok(Some((host_path(secret, &c.name, rel), secret, dir)))
 }
 
 fn valid_name(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-/// The values of secrets.toml `text`; `host` aliases this host's section.
+/// The values of secrets.toml `text`; `host` aliases this host's section, with `host.hostname`, the
+/// host's name (its folder's).
 fn table(text: &str, host: &str) -> Result<Value> {
     let mut vars = serde_json::to_value(text.parse::<toml::Table>()?)?;
-    vars["host"] = vars.get(host).cloned().unwrap_or(Value::Null);
+    vars["host"] = vars.get(host).cloned().unwrap_or_default();
+    vars["host"]["hostname"] = host.into();
     Ok(vars)
 }
 
@@ -252,9 +255,8 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             "volume" => {
                 for spec in list()? {
                     let (src_path, mut rest) = spec.split_once(':').map(|(s, r)| (s, r.to_string())).ok_or(format!("volume '{spec}': expected src:dst"))?;
-                    let source = if let Some(rel) = relative(&spec)? {
-                        // Repo files: rendered and written to tmpfs on every apply and boot.
-                        let (path, _, dir) = repo_files(&mut c, src, rel, &spec, vars)?;
+                    // Repo files: rendered and written to tmpfs on every apply and boot.
+                    let source = if let Some((path, _, dir)) = repo_files(&mut c, src, &spec, vars)? {
                         // A writable directory would let the container put symlinks where the host
                         // writes these files as root. (A bind-mounted file cannot be replaced.)
                         if dir {
@@ -276,9 +278,8 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             // container metadata, as with `env`.
             "env-file" => {
                 for spec in list()? {
-                    let source = match relative(&spec)? {
-                        Some(rel) => {
-                            let (path, s, _) = repo_files(&mut c, src, rel, &spec, vars)?;
+                    let source = match repo_files(&mut c, src, &spec, vars)? {
+                        Some((path, s, _)) => {
                             env_secret |= s;
                             path
                         }

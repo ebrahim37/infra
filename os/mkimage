@@ -13,7 +13,7 @@ sh "$src/os/build-root" "$src" "$work/root"
 mkdir -p "$work/boot"
 # BOOT's FAT serial, so init finds this disk by UUID (not by a label another disk may have too).
 serial=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ' | tr a-f A-F)
-sh "$work/root/usr/lib/infra/boot" stage "$work/root" 001 "$work/boot" "${serial%????}-${serial#????}"
+sh "$work/root/usr/lib/infra/boot" stage "$work/root" 1 "$work/boot" "${serial%????}-${serial#????}"
 # The install key, the host's identity until `infra <host> sync` replaces it with the host key (and
 # brings its other keys); the first boot moves it into the data volume (see usr/lib/infra/init).
 # A remote-unlock initramfs holds it too, as its boot key, until that sync restages it.

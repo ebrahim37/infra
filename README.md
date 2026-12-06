@@ -40,7 +40,7 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
 3. Write the image to the boot disk (check the target disk first).
 4. First boot (`infra.install` in the kernel cmdline): the initramfs gets the unlock key (see
    below), creates the data partition on the rest of the disk (the one whose BOOT partition
-   `infra.boot=` names by FAT UUID), moves the install key into it (overwriting it on BOOT), unpacks root 001,
+   `infra.boot=` names by FAT UUID), moves the install key into it (overwriting it on BOOT), unpacks root 1,
    replaces `infra.install` with `infra.luks=<uuid>` (or `infra.data=<uuid>` without a key), and
    boots. The daemon listens on 7350.
 5. `infra <host> sync` (right away): the host key, replacing the install key (and the boot key, for
@@ -139,7 +139,8 @@ backup file and no viminfo/shada for files in `/dev/shm`; add the same to your o
 (see `shared/cnc/common/vimrc` and `.config/nvim/lua/opts.lua`). Saving encrypts every `enc_*` value (a string set as `enc_x = "..."` at the start
 of a line, directly in a `[section]`) on its own, with ChaCha20-Poly1305 under a key derived
 from the client key, bound to its `section.key`; one written any other way is refused, so it never
-stays plain text. Declarations use `enc_x` as `{{ section.x }}`, which marks what uses it as secret.
+stays plain text. Declarations use `enc_x` as `{{ section.x }}`, which marks what uses it as secret;
+`{{ host.x }}` is the host's own section, and `{{ host.hostname }}` the host's name (its folder's).
 For scripts and agents, which should not read secrets: `infra secrets encrypt` encrypts the plain
 `enc_*` values of a secrets.toml edited directly, and `infra secrets set section.enc_x` sets one
 from stdin (`openssl rand -hex 32 | infra secrets set vps1.enc_x`). `plan`, `apply` and `build`
