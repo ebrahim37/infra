@@ -1,0 +1,18 @@
+[package]
+name = "infra"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+libc = "0.2.191"
+# aws-lc-rs under ring's name (it has ring's API): rustls needs it for post-quantum TLS, so one crypto library does all.
+ring = { package = "aws-lc-rs", version = "1.19.0" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true

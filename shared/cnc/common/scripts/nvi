@@ -1,0 +1,10 @@
+#!/bin/sh
+# As root (sudo ~/scripts/nvi), with its own cache, data and state directories.
+[ "$(id -u)" = 0 ] && root=-root
+d=/var/tmp/nvim${root:-}
+mkdir -p "$d-cache" "$d-data" "$d-state"
+XDG_CACHE_HOME=$d-cache \
+	XDG_DATA_HOME=$d-data \
+	XDG_STATE_HOME=$d-state \
+	NVIM_LOG_FILE=$d-state/nvim.log \
+	command nvim -i "$d-state/main.shada" "$@"

@@ -1,0 +1,60 @@
+#!/bin/sh
+# Host setup for BusyBox init. `rc start` runs once at boot, `rc stop` at shutdown.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+start() {
+	# /proc, /sys and /dev come mounted from the initramfs (usr/lib/infra/init).
+	mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+	mount -t tmpfs -o nosuid,nodev tmpfs /tmp
+	mkdir -p /dev/pts /dev/shm
+	mount -t devpts -o gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts
+	mount -t tmpfs -o nosuid,nodev tmpfs /dev/shm
+	ln -sf /proc/self/fd /dev/fd && ln -sf fd/0 /dev/stdin && ln -sf fd/1 /dev/stdout && ln -sf fd/2 /dev/stderr
+	mount -t cgroup2 cgroup2 /sys/fs/cgroup
+	echo '+cpuset +cpu +io +memory +pids' > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+	# Shared, as systemd makes it: mounts and unmounts reach the namespaces made from it later, such
+	# as rootless podman's, which otherwise keep their own copy (e.g. of BOOT while commit has it).
+	mount --make-rshared /
+
+	# No RTC on the Pi: never start earlier than the last shutdown.
+	saved=$(cat /data/state/clock 2>/dev/null || echo 0)
+	[ "$(date +%s)" -lt "$saved" ] && date -s "@$saved" >/dev/null
+
+	hostname -F /etc/hostname
+	echo /sbin/mdev > /proc/sys/kernel/hotplug
+	/usr/lib/infra/boot coldplug
+	modprobe -q tun && chmod 0666 /dev/net/tun
+	# After modules: ipv6 may be one, and its sysctls only exist once it is loaded.
+	modprobe -q ipv6
+	# Like procps' sysctl --system: Alpine's defaults (/usr/lib), then infra's and host.toml's (/etc).
+	for f in /usr/lib/sysctl.d/*.conf /etc/sysctl.d/*.conf /etc/sysctl.conf; do
+		[ ! -f "$f" ] || sysctl -q -p "$f"
+	done
+
+	ip link set lo up
+	/usr/lib/infra/net
+
+	# Rootless podman: runtime dir and a delegated cgroup subtree (no systemd user session).
+	install -d -m 0700 -o infra -g infra /run/user/990
+	mkdir -p /sys/fs/cgroup/rootless/podman
+	sed 's/^/+/; s/ / +/g' /sys/fs/cgroup/rootless/cgroup.controllers > /sys/fs/cgroup/rootless/cgroup.subtree_control 2>/dev/null
+	chown -R infra:infra /sys/fs/cgroup/rootless
+	# Only root may enter /data/state (host keys, secrets key) and /data/infra (cnc's keys).
+	mkdir -p /data/state /data/infra /data/volumes /data/containers && chmod 0700 /data/state /data/infra
+	mkdir -p /data/containers/rootless && chown infra:infra /data/containers/rootless
+	echo "infra: $(hostname) is up ($(cat /etc/alpine-release), root $(/usr/lib/infra/boot current))"
+}
+
+stop() {
+	/usr/bin/infra local stop-all >/dev/null 2>&1
+	date +%s > /data/state/clock
+	killall5 -15
+	sleep 2
+	killall5 -9
+	sync
+	mount -o remount,ro /data
+	# A staged root is booted once via the firmware's tryboot flag (see /usr/lib/infra/boot).
+	[ -e /run/infra/tryboot ] && /usr/bin/infra local restart2 '0 tryboot'
+}
+
+"$@"

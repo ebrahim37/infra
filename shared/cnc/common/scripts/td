@@ -1,0 +1,21 @@
+#!/bin/sh
+# Taildrop through the host's tailscale-client container: `td [dir]` receives, `td files... target` sends.
+set -eu
+host=${HOSTNAME%%.*}
+
+if [ $# -le 1 ]; then
+	dest=${1:-.}
+	mkdir -p "$dest"
+	infra "$host" exec tailscale-client -- sh -c \
+		'd=$(mktemp -d); tailscale file get --wait=false "$d" >&2; tar -C "$d" -cf - .; rm -rf "$d"' |
+		tar -xf - -C "$dest"
+	exit
+fi
+
+for target do :; done
+while [ $# -gt 1 ]; do
+	[ -f "$1" ] || { echo "td: not a file: $1" >&2; exit 1; }
+	infra "$host" exec tailscale-client -- sh -c \
+		'd=$(mktemp -d); cat > "$d/$1"; tailscale file cp "$d/$1" "$2:"; rm -rf "$d"' sh "${1##*/}" "$target" < "$1"
+	shift
+done

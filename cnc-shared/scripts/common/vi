@@ -1,3 +1,0 @@
-#!/bin/sh
-mkdir -p /var/tmp/vim-cache
-XDG_CACHE_HOME=/var/tmp/vim-cache command vim -i /var/tmp/vim-viminfo "$@"

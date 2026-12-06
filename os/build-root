@@ -1,0 +1,36 @@
+#!/bin/sh
+# Builds a fresh root filesystem from the declared packages and overlays.
+# usage: build-root <bundle dir> <new root dir>
+# The bundle (made by the client) holds os/, host.env, the host's keys (clients, identity,
+# boot-identity; regenerate's also secrets-key and luks; an install image's identity and
+# boot-identity are both its install key) and optionally infra.
+set -eu
+src=$1 root=$2
+. "$src/host.env"
+mirror=https://dl-cdn.alpinelinux.org/alpine
+
+mkdir -p "$root/etc/apk"
+printf '%s\n' "$mirror/$RELEASE/main" "$mirror/$RELEASE/community" > "$root/etc/apk/repositories"
+echo "infra: installing Alpine $RELEASE packages into $root"
+apk add --root "$root" --initdb --arch "$ARCH" --keys-dir /etc/apk/keys \
+	--repositories-file "$root/etc/apk/repositories" --no-cache --quiet --no-progress \
+	$(grep -v '^#' "$src/os/packages") $PACKAGES
+
+rm -f "$root"/boot/initramfs-*
+
+cp -a "$src/os/rootfs/." "$root/"
+echo "$HOST" > "$root/etc/hostname"
+# host.toml's sysctl settings, after os/rootfs/etc/sysctl.d/10-infra.conf.
+[ ! -s "$src/sysctl.conf" ] || cp "$src/sysctl.conf" "$root/etc/sysctl.d/90-host.conf"
+cp "$src/host.env" "$root/etc/infra/host.env"
+cp "$src/clients" "$root/etc/infra/clients"
+# The initramfs of an infra.key=remote host serves `infra <host> unlock` with this key (see
+# usr/lib/infra/init).
+case " $CMDLINE " in *" infra.key=remote "*) install -m 0600 "$src/boot-identity" "$root/etc/infra/boot-identity" ;; esac
+if [ -f "$src/infra" ]; then bin=$src/infra; else bin=/usr/bin/infra; fi
+install -D -m 0755 "$bin" "$root/usr/lib/infra/bin/infra"
+ln -sf ../lib/infra/bin/infra "$root/usr/bin/infra"
+# The rootless user: a system uid, so it is not the uid cnc users get (1000).
+grep -q '^infra:' "$root/etc/passwd" || chroot "$root" sh -c 'addgroup -g 990 infra && adduser -D -u 990 -G infra -h /home/infra -s /sbin/nologin infra'
+mkdir -p "$root/data"
+echo "infra: root ready ($(du -sh "$root" | cut -f1))"

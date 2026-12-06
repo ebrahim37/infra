@@ -1,0 +1,15 @@
+#!/bin/sh
+# Opens the data volume (/run/unlock/dev, from init) as /dev/mapper/data with the LUKS key on stdin,
+# formatting it first on an install's first boot (/run/unlock/format). init runs it with the disk's
+# own key; for infra.key=remote, `infra <host> unlock` runs it in the initramfs and gets its answer.
+set -eu
+dev=$(cat /run/unlock/dev)
+k=$(cat)
+[ -n "$k" ] || { echo "infra: no key" >&2; exit 1; }
+if [ -e /run/unlock/format ]; then
+	printf %s "$k" | cryptsetup luksFormat -q --type luks2 --label infra-data --key-file=- "$dev"
+	rm /run/unlock/format
+	echo "infra: formatted $dev"
+fi
+printf %s "$k" | cryptsetup open --key-file=- "$dev" data
+echo "infra: unlocked $dev"

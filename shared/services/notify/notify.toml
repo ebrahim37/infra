@@ -1,0 +1,12 @@
+# Alerts from infra's watch (a container down or unhealthy for 10 minutes, and back up), sent by
+# infra itself: to ntfy on vps1, and by email when that fails (vps1 or the tailnet is down). Either
+# may be left out. Email: smtps://host[:port] (TLS from the start, 465 by default); from may be
+# "Name <address>". The SMTP settings live in secrets.toml [shared].
+# `infra <host> notify [text]` sends a test each way.
+[notify]
+ntfy = "http://{{ vps1.tailnet_ipv4 }}:2586/monitor"
+smtp = "smtps://{{ shared.smtp_host }}"
+smtp-user = "{{ shared.smtp_username }}"
+smtp-password = "{{ shared.smtp_password }}"
+from = "{{ shared.smtp_from }}"
+to = "{{ shared.notify_email }}"

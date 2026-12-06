@@ -1,6 +1,0 @@
-.venv/
-**/services-dist/
-isos/
-
-# back these up
-**/volumes/

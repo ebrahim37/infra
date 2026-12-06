@@ -1,0 +1,182 @@
+#!/bin/sh
+# Boot partition glue. Each root <id> gets r<id>/ on the boot partition with its own kernel,
+# initramfs, device trees and cmdline.txt.
+#   boot stage <root dir> <id> [try]        stage root <id> on this host: as default, or for one tryboot
+#   boot stage <root dir> <id> <dir> <uuid> stage it into <dir>, an image's BOOT with FAT UUID <uuid>
+#   boot commit                             after a successful tryboot, make the running root default
+#   boot reboot                             reboot, once into the staged root if there is one
+#   boot luks <file>                        apply the client's derived LUKS keys to the disk
+#   boot own-key                            print the key the disk opens with by itself (init uses it too)
+#   boot current                            print the running root's id
+#   boot coldplug                           load the modules of the devices present (rc and init)
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mnt=/run/infra/boot
+
+# The value of kernel argument $1.
+arg() {
+	for a in $(cat /proc/cmdline); do
+		case $a in "$1="*) echo "${a#*=}"; return ;; esac
+	done
+}
+
+uuid() {
+	blkid "$1" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p'
+}
+
+coldplug() {
+	find /sys/devices -name modalias -exec cat {} + 2>/dev/null | sort -u | xargs modprobe -q -b -a 2>/dev/null || true
+}
+
+# BOOT by the FAT UUID in infra.boot=, which another disk labelled BOOT cannot take.
+mount_boot() {
+	bootdev=$(findfs "UUID=$(arg infra.boot)")
+	mkdir -p "$mnt"
+	mountpoint -q "$mnt" || mount -t vfat "$bootdev" "$mnt"
+}
+
+# Copies file $1 to $2 by rename, so a power cut leaves the old file or the new one.
+put() {
+	cp "$1" "$2.new"
+	mv "$2.new" "$2"
+}
+
+# The device under the unlocked data volume.
+luks_dev() {
+	cryptsetup status data | sed -n 's/^ *device: *//p'
+}
+
+stage() {
+	root=$1 id=$2 mode=${3:-}
+	. "$root/etc/infra/host.env"
+	if [ -n "${4:-}" ]; then
+		# An image: its first boot replaces infra.install.
+		out=$mode data="infra.boot=$4 infra.install"
+	else
+		mount_boot
+		out=$mnt
+		# Where the data volume is: the LUKS UUID, or a plain one's filesystem UUID.
+		if [ -e /dev/mapper/data ]; then
+			data=infra.luks=$(cryptsetup luksUUID "$(luks_dev)")
+		else
+			data=infra.data=$(uuid "$(awk '$2 == "/data" { print $1 }' /proc/mounts)")
+		fi
+		data="infra.boot=$(uuid "$bootdev") $data"
+	fi
+	kver=$(ls "$root/lib/modules")
+	features="base ext4 cryptsetup scsi usb mmc nvme virtio ata infra"
+	[ "$BOOT" = rpi ] && features="$features infra-rpi"
+	case " $CMDLINE " in *" infra.key=remote "*) features="$features infra-remote" ;; esac
+	dir=$out/r$id
+	rm -rf "$dir.new"
+	mkdir -p "$dir.new"
+	mkinitfs -b "$root" -P "$root/etc/mkinitfs/features.d" -F "$features" -i "$root/usr/lib/infra/init" -o "$dir.new/initramfs" "$kver"
+	cp "$root"/boot/vmlinuz-* "$dir.new/"
+	echo "$CMDLINE panic=10 infra.root=$id $data" > "$dir.new/cmdline.txt"
+	if [ "$BOOT" = rpi ]; then
+		# Firmware files are shared; device trees and overlays live under os_prefix.
+		cp "$root"/boot/*.elf "$root"/boot/*.dat "$root"/boot/bootcode.bin "$out/" 2>/dev/null || true
+		cp "$root"/boot/bcm2711-*.dtb "$dir.new/"
+		cp -r "$root"/boot/overlays "$dir.new/"
+		printf '%s\n' '[all]' 'arm_64bit=1' "os_prefix=r$id/" "kernel=$(cd "$root/boot" && ls vmlinuz-*)" \
+			'initramfs initramfs followkernel' 'disable_splash=1' 'dtparam=audio=off' > "$dir.new/config.txt"
+	fi
+	rm -rf "$dir"
+	mv "$dir.new" "$dir"
+	if [ "$BOOT" = rpi ]; then
+		cfg=config.txt
+		[ "$mode" = try ] && cfg=tryboot.txt
+		put "$dir/config.txt" "$out/$cfg"
+	fi
+	sync
+}
+
+commit() {
+	flag=/proc/device-tree/chosen/bootloader/tryboot
+	[ -e $flag ] && [ "$(od -An -tx1 $flag | tr -d ' \n')" = 00000001 ] || return 0
+	mount_boot
+	id=$(arg infra.root)
+	put "$mnt/r$id/config.txt" "$mnt/config.txt"
+	rm -f "$mnt/tryboot.txt"
+	sync
+	echo "infra: root $id is now the default"
+	# The old root was only the trial boot's fallback; the repo rebuilds anything else.
+	for dir in /data/roots/[0-9]*; do
+		old=${dir##*/}
+		[ "$old" = "$id" ] || rm -rf "$dir" "$mnt/r$old"
+	done
+	umount "$mnt"
+}
+
+# The key the disk opens with by itself: the OTP's, or a file:'s (QEMU tests); none for remote.
+# file: only reads what the initramfs can already see (e.g. qemu fw_cfg): nothing is mounted for it.
+own_key() {
+	k=$(arg infra.key)
+	case $k in
+	otp) otp ;;
+	file:*) cat "${k#file:}" 2>/dev/null || true ;;
+	esac
+}
+
+# Every keyed disk opens with a key derived from the client key: a remote one only with it, an otp
+# one also with it as its recovery key (`infra <host> recovery-key`). <file> (from install,
+# regenerate and rotate) has lines "key|add|remove <hex>": the current client key's, which must
+# open the disk (an otp disk gets it added), and those of key.next (added) and key.old (removed)
+# during a rotation.
+luks() {
+	dev=$(luks_dev)
+	mkdir -p /run/infra
+	opens() { printf %s "$1" | cryptsetup open --test-passphrase --key-file=- "$dev" 2>/dev/null; }
+	# Adds key $2, with key $1.
+	add_key() {
+		(umask 077; printf %s "$2" > /run/infra/luks.new)
+		r=0
+		printf %s "$1" | cryptsetup luksAddKey --key-file=- "$dev" /run/infra/luks.new || r=1
+		rm -f /run/infra/luks.new
+		return $r
+	}
+	while read -r op k; do
+		case $op in
+		key)
+			cur=$k
+			opens "$cur" && continue
+			own=$(own_key)
+			[ -n "$own" ] && add_key "$own" "$cur" || { echo "infra: the client key's LUKS key does not open $dev; unlock would fail" >&2; return 1; }
+			echo "infra: added the recovery key (\`infra <host> recovery-key\` prints it)"
+			;;
+		add)
+			opens "$k" && continue
+			add_key "$cur" "$k" || return 1
+			echo "infra: added key.next's LUKS key"
+			;;
+		remove)
+			opens "$k" || continue
+			printf %s "$k" | cryptsetup luksRemoveKey --key-file=- "$dev" || return 1
+			echo "infra: removed key.old's LUKS key"
+			;;
+		esac
+	done < "$1"
+}
+
+# 64 hex characters, all zeros when nothing was programmed.
+otp() {
+	vcmailbox 0x00030081 40 40 0 8 0 0 0 0 0 0 0 0 | sed 's/0x//g' | awk '{for (i = 8; i < 16; i++) printf "%s", $i}'
+}
+
+reboot_() {
+	mount_boot
+	[ -f "$mnt/tryboot.txt" ] && touch /run/infra/tryboot
+	umount "$mnt"
+	reboot
+}
+
+case ${1:-} in
+stage) shift; stage "$@" ;;
+commit) commit ;;
+reboot) reboot_ ;;
+luks) luks "$2" ;;
+own-key) own_key ;;
+current) arg infra.root ;;
+coldplug) coldplug ;;
+*) echo "usage: boot stage|commit|reboot|luks|own-key|current|coldplug" >&2; exit 2 ;;
+esac

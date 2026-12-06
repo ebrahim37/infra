@@ -1,0 +1,9 @@
+[user]
+	name = Ebrahim
+	email = 53321702+ebrahim37@users.noreply.github.com
+[credential "https://github.com"]
+	helper = "!f() { echo username=ebrahim37; echo password=$(cat /etc/secrets/github_token); }; f"
+[init]
+	defaultBranch = main
+[push]
+	autoSetupRemote = true

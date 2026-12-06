@@ -1,0 +1,97 @@
+# The base image is pinned in the declaration (`from`).
+ARG BASE
+FROM $BASE
+
+RUN apk add --no-cache \
+		bash \
+		btop \
+		build-base \
+		bubblewrap \
+		busybox-openrc \
+		clang-extra-tools \
+		curl \
+		eza \
+		exfatprogs \
+		git \
+		iproute2 \
+		less \
+		lsblk \
+		libgcc \
+		libstdc++ \
+		ncdu \
+		ncurses-terminfo \
+		neovim \
+		nftables \
+		npm \
+		openrc-init \
+		pam-rundir \
+		plocate \
+		pnpm \
+		podman \
+		python3 \
+		ripgrep \
+		sudo \
+		tmux \
+		unzip \
+		waypipe \
+		wipefs \
+		vim \
+		xauth
+
+# OpenSSH 10.6 or later, for the ML-DSA host key (see sshd.conf): Alpine 3.24 has 10.3, so it comes
+# from edge (only the openssh packages do). Drop --repository once the base image's release has it.
+RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main openssh openssh-server-pam
+
+# UNPINNED: croc and omp are the latest GitHub releases, with no checksum. This container holds
+# the client key, so whoever controls those releases controls every host.
+RUN case "$(uname -m)" in \
+		x86_64) croc_arch=64bit omp_arch=x64 ;; \
+		aarch64) croc_arch=ARM64 omp_arch=arm64 ;; \
+		*) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+	esac \
+	&& croc_version=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/schollz/croc/releases/latest | sed 's#.*/v##') \
+	&& curl -fsSL "https://github.com/schollz/croc/releases/download/v${croc_version}/croc_v${croc_version}_Linux-${croc_arch}.tar.gz" \
+		| tar -xzf - -C /usr/bin croc \
+	&& curl -fsSL --retry 3 --retry-all-errors \
+		"https://github.com/can1357/oh-my-pi/releases/latest/download/omp-linux-musl-${omp_arch}" \
+		-o /usr/local/bin/omp \
+	&& chmod 0755 /usr/local/bin/omp \
+	&& /usr/local/bin/omp --version
+
+# Nested rootless podman: subordinate ids after the host's own rootless range (100000:65536).
+# Secrets are mounted into /etc/secrets (only ebrahim and root may enter it; the files are 0600),
+# not /run/secrets: openrc-init mounts a fresh /run over podman's mounts.
+RUN addgroup -g 1000 ebrahim \
+	&& adduser -D -u 1000 -G ebrahim -s /bin/bash ebrahim \
+	&& addgroup ebrahim wheel \
+	&& passwd -d ebrahim \
+	&& printf '%s\n' \
+		'%wheel ALL=(ALL:ALL) NOPASSWD: ALL' \
+		> /etc/sudoers.d/10-sudo-nopasswd \
+	&& echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
+	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets
+
+# The sshd host key is a secret of the cnc's declaration (secrets.toml), mounted at
+# /etc/ssh/ssh_host_mldsa44-ed25519_key; sshd's service would make one only if it were missing.
+COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
+RUN printf '%s\n' 'SSHD_BINARY=/usr/sbin/sshd.pam' 'key_types_to_generate="mldsa44-ed25519"' > /etc/conf.d/sshd \
+	&& mkdir -p /etc/containers/containers.conf.d \
+	&& printf '%s\n' '[network]' 'firewall_driver = "nftables"' > /etc/containers/containers.conf.d/10-cnc.conf \
+	&& rc-update add syslog boot \
+	&& rc-update add cgroups \
+	&& rc-update add sshd default \
+	&& rm -f /etc/motd
+
+COPY vimrc /etc/vim/vimrc
+COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
+COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
+COPY --chown=ebrahim:ebrahim scripts/ /home/ebrahim/scripts/
+# UNPINNED: the latest npm versions of codex and http-server (and their dependencies).
+RUN su - ebrahim -c 'PNPM_HOME=/home/ebrahim/.local/share/pnpm PATH=/home/ebrahim/.local/share/pnpm/bin:/usr/local/bin:/usr/bin:/bin pnpm add --global @openai/codex http-server'
+
+# The host's infra binary, from a directory mount (a file mount would miss upgrades).
+RUN ln -s /opt/infra/infra /usr/local/bin/infra
+
+STOPSIGNAL SIGTERM
+
+ENTRYPOINT ["/sbin/openrc-init"]

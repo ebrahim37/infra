@@ -1,0 +1,6 @@
+#!/bin/sh
+# As root (sudo ~/scripts/vi), with its own cache and viminfo.
+[ "$(id -u)" = 0 ] && root=-root
+d=/var/tmp/vim${root:-}
+mkdir -p "$d-cache"
+XDG_CACHE_HOME=$d-cache command vim -i "$d-viminfo" "$@"

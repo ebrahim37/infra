@@ -1,0 +1,137 @@
+#!/bin/sh
+# initramfs /init: unlock the LUKS data volume (or, without infra.key, mount the plain one), then
+# switch to /data/roots/<infra.root>. With `infra.install` (first boot of an installer image) it
+# first creates the data volume on the free space after the boot partition and unpacks the root
+# shipped on the boot partition.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+/bin/busybox mkdir -p /usr/bin /usr/sbin /proc /sys /dev /run /tmp /data /newroot /boot
+/bin/busybox --install -s
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+for arg in $(cat /proc/cmdline); do
+	case $arg in
+	infra.root=*) root=${arg#*=} ;;
+	infra.luks=*) uuid=${arg#*=} ;;
+	infra.boot=*) bootid=${arg#*=} ;;
+	infra.data=*) data=${arg#*=} ;;
+	infra.key=*) key=${arg#*=} ;;
+	infra.install) install=1 ;;
+	esac
+done
+
+fail() {
+	echo "infra: $*"
+	echo "infra: rebooting in 60s"
+	sleep 60
+	reboot -f
+}
+
+# Runs "$@" until it succeeds (printing what it prints), for up to 30s while devices show up.
+wait_for() {
+	for i in $(seq 30); do "$@" 2>/dev/null && return; /usr/lib/infra/boot coldplug; sleep 1; done
+	return 1
+}
+
+# Partition 2 of disk $1: the data partition, which install adds after BOOT.
+partition2() {
+	for p in /sys/class/block/"${1#/dev/}"/*/partition; do
+		[ "$(cat "$p")" = 2 ] && echo "/dev/$(basename "${p%/partition}")" && return
+	done
+	return 1
+}
+
+# The disk's own key (OTP or file:) as 64 hex characters, or nothing (blank OTP rows read as zeros).
+own_key() {
+	/usr/lib/infra/boot own-key | grep -v "^0*\$"
+}
+
+# Opens LUKS volume $1 as /dev/mapper/data (formatting it first with $2 = format) through
+# /usr/lib/infra/unlock: with the disk's own key, or for infra.key=remote with the key that
+# `infra <host> unlock` sends to infra, run with the boot key (unencrypted on BOOT: it only proves
+# which host is asking). A remote key may be retried; a local one is what it is.
+open_data() {
+	mkdir -p /run/unlock
+	echo "$1" > /run/unlock/dev
+	[ -z "${2:-}" ] || touch /run/unlock/format
+	if [ "$key" != remote ]; then
+		own_key | /usr/lib/infra/unlock && return
+		[ -z "${2:-}" ] || fail "cannot format $1"
+		echo "infra: automatic unlock failed"
+		cryptsetup open --tries 3 --timeout 300 "$1" data || fail "cannot unlock $1"
+		return
+	fi
+	/usr/lib/infra/net
+	/usr/lib/infra/bin/infra daemon /etc/infra/boot-identity </dev/null &
+	echo "infra: waiting for \`infra <host> unlock\`"
+	while [ ! -e /dev/mapper/data ]; do sleep 1; done
+	# Lets unlock's answer reach the client; the root starts its own daemon and network.
+	sleep 2
+	killall infra udhcpc
+	for dev in /sys/class/net/e*; do ip addr flush dev "${dev##*/}"; ip link set "${dev##*/}" down; done
+}
+
+modprobe -a -q dm-crypt ext4 usb-storage uas sd_mod qemu_fw_cfg
+/usr/lib/infra/boot coldplug
+[ -n "$root" ] || fail "no infra.root= on the kernel command line"
+
+if [ -n "$install" ]; then
+	# By the FAT UUID mkimage gave it: another disk labelled BOOT must not get the data partition.
+	boot=$(wait_for findfs "UUID=$bootid") || fail "boot partition $bootid not found"
+	disk=/dev/$(basename "$(readlink -f "/sys/class/block/${boot#/dev/}/..")")
+	if [ "$key" = otp ] && ! own_key >/dev/null; then
+		echo "infra: programming a new random key into the OTP (one-time, irreversible)"
+		# /dev/random: this early, urandom may not be seeded yet, and this key is permanent.
+		k=$(head -c 32 /dev/random | od -An -tx1 | tr -d ' \n')
+		vcmailbox 0x00038081 40 40 0 8 $(echo "$k" | sed 's/......../0x& /g') >/dev/null || fail "OTP write failed"
+		[ "$(own_key)" = "$k" ] || fail "OTP readback mismatch"
+	fi
+	[ -z "$key" ] || [ "$key" = remote ] || own_key >/dev/null || fail "no key from infra.key=$key"
+	echo "infra: creating the data partition on $disk"
+	echo 'type=83' | sfdisk -q --append "$disk" || fail "partitioning failed"
+	part=$(wait_for partition2 "$disk") || fail "the new partition did not appear"
+	fs=$(cat /proc/sys/kernel/random/uuid)
+	if [ -n "$key" ]; then
+		open_data "$part" format
+		dev=/dev/mapper/data found=infra.luks=$(cryptsetup luksUUID "$part")
+	else
+		dev=$part found=infra.data=$fs
+	fi
+	mkfs.ext4 -q -L data -U "$fs" "$dev" || fail "mkfs failed"
+	mount "$dev" /data
+	# rc makes the rest of /data.
+	mkdir -p "/data/roots/$root" && mkdir -m 0700 /data/state
+	mount -t vfat "$boot" /boot
+	# The install key: into the data volume, and overwritten on BOOT (FAT rewrites a file's clusters in
+	# place) before removal. `infra <host> sync` replaces it with the host key and brings the rest.
+	(umask 077; cat /boot/identity > /data/state/identity)
+	dd if=/dev/zero of=/boot/identity bs="$(wc -c < /boot/identity)" count=1 conv=notrunc,fsync 2>/dev/null
+	rm /boot/identity
+	echo "infra: unpacking root $root"
+	tar --xattrs --xattrs-include='*' -xpzf /boot/root.tgz -C "/data/roots/$root" || fail "unpacking root failed"
+	sed -i "s/infra.install/$found/" "/boot/r$root/cmdline.txt"
+	rm /boot/root.tgz
+	umount /boot
+	sync
+elif [ -n "$uuid" ]; then
+	part=$(wait_for findfs "UUID=$uuid") || fail "LUKS volume $uuid not found"
+	open_data "$part"
+	dev=/dev/mapper/data
+elif [ -n "$data" ]; then
+	# No infra.key: a plain (unencrypted) ext4 data partition.
+	dev=$(wait_for findfs "UUID=$data") || fail "data partition $data not found"
+else
+	fail "no infra.luks= or infra.data= on the kernel command line"
+fi
+if [ -z "$install" ]; then
+	e2fsck -p "$dev"
+	[ $? -lt 4 ] || fail "filesystem errors need manual repair"
+	mount "$dev" /data || fail "cannot mount data volume"
+fi
+
+[ -x "/data/roots/$root/sbin/init" ] || fail "/data/roots/$root is not a root filesystem"
+mount --bind "/data/roots/$root" /newroot
+mount --move /data /newroot/data
+for d in dev proc sys; do mount --move "/$d" "/newroot/$d"; done
+exec switch_root /newroot /sbin/init

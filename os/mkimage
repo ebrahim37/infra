@@ -1,0 +1,29 @@
+#!/bin/sh
+# Builds <work>/disk.img inside the Alpine container of os/builder.toml (host arch): one FAT
+# partition with firmware, kernel, initramfs and the root as a tarball. On first boot the
+# initramfs creates the LUKS data partition on the rest of the disk (see usr/lib/infra/init).
+# usage: mkimage <work dir containing src/>
+set -eu
+work=$1 src=$1/src
+# Removed here, as the container's root: the client cannot delete files apk made for other users.
+rm -rf "$work/root" "$work/boot"
+trap 'rm -rf "$work/root" "$work/boot"' EXIT
+apk add --no-cache --quiet mkinitfs mtools sfdisk tar
+sh "$src/os/build-root" "$src" "$work/root"
+mkdir -p "$work/boot"
+# BOOT's FAT serial, so init finds this disk by UUID (not by a label another disk may have too).
+serial=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ' | tr a-f A-F)
+sh "$work/root/usr/lib/infra/boot" stage "$work/root" 001 "$work/boot" "${serial%????}-${serial#????}"
+# The install key, the host's identity until `infra <host> sync` replaces it with the host key (and
+# brings its other keys); the first boot moves it into the data volume (see usr/lib/infra/init).
+# A remote-unlock initramfs holds it too, as its boot key, until that sync restages it.
+cp "$src/identity" "$work/boot/"
+echo "infra: packing root"
+tar --xattrs --xattrs-include='*' -C "$work/root" -czf "$work/boot/root.tgz" .
+mb=$(( $(du -sm "$work/boot" | cut -f1) * 2 + 64 ))
+rm -f "$work/disk.img"
+truncate -s $(( mb + 1 ))M "$work/disk.img"
+printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk -q "$work/disk.img"
+mformat -i "$work/disk.img@@1M" -F -N "$serial" -v BOOT ::
+mcopy -s -i "$work/disk.img@@1M" "$work/boot"/* ::
+echo "infra: $work/disk.img ($(( mb + 1 )) MiB)"
