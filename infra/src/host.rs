@@ -23,10 +23,14 @@ fn podman(rootless: bool) -> Command {
     let mut cmd = Command::new("podman");
     if rootless {
         cmd.env("HOME", "/home/infra").env("USER", "infra").env("XDG_RUNTIME_DIR", format!("/run/user/{ROOTLESS}")).current_dir("/");
-        // Join the delegated cgroup while still root, then drop privileges.
+        // Join the delegated cgroup while still root, then drop privileges. Also while root: raise
+        // the open file limit (BusyBox init leaves the kernel's 4096) to systemd's, which rootless
+        // containers cannot exceed; rootful podman raises its own.
         unsafe {
             cmd.pre_exec(|| {
                 let _ = std::fs::write("/sys/fs/cgroup/rootless/podman/cgroup.procs", b"0");
+                let files = libc::rlimit { rlim_cur: 524288, rlim_max: 524288 };
+                libc::setrlimit(libc::RLIMIT_NOFILE, &files);
                 if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(ROOTLESS) != 0 || libc::setuid(ROOTLESS) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -568,8 +572,8 @@ fn current_root() -> Result<u32> {
 }
 
 /// Applies the host's keys from the client (see client::key_files) in place, for sync, regenerate
-/// and each step of `infra rotate`: LUKS keys (see boot luks), the trusted client keys in every
-/// root, the applied secrets.toml re-encrypted for a new secrets key, and a remote-unlock host's
+/// and each step of `infra rotate`: LUKS keys (see boot luks), the trusted client keys and relays in
+/// every root, the applied secrets.toml re-encrypted for a new secrets key, and a remote-unlock host's
 /// initramfs (running and staged root) rebuilt when its boot key changed. With `sync`, config/
 /// (client key, host addresses) is added to the cnc's /data/infra/config (uid 1000); nothing there
 /// is deleted.
@@ -586,7 +590,9 @@ fn rekey(src: &str) -> Result<()> {
         if !std::path::Path::new(&format!("/data/roots/{r}/etc/infra")).is_dir() {
             continue;
         }
-        std::fs::copy(format!("{src}/clients"), format!("/data/roots/{r}/etc/infra/clients"))?;
+        for f in ["clients", "relays"] {
+            std::fs::copy(format!("{src}/{f}"), format!("/data/roots/{r}/etc/infra/{f}"))?;
+        }
         // Only remote-unlock roots have one (see os/build-root).
         let path = format!("/data/roots/{r}/etc/infra/boot-identity");
         if std::fs::read(&path).is_ok_and(|k| k != boot_key) {

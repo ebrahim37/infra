@@ -3,6 +3,7 @@
 // Servers are checked against the system CA bundle (ca-certificates).
 use crate::Result;
 use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -10,7 +11,10 @@ pub trait Stream: Read + Write {}
 impl<T: Read + Write> Stream for T {}
 
 pub fn connect(host: &str, port: u16, tls: bool) -> Result<Box<dyn Stream>> {
-    let tcp = crate::net::connect((host, port), Duration::from_secs(15))?;
+    // The first of the host's addresses that answers.
+    let mut last = None;
+    let tcp = (host, port).to_socket_addrs()?.find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(15)).map_err(|e| last = Some(e)).ok());
+    let tcp = tcp.ok_or_else(|| last.map_or("no address".to_string(), |e| e.to_string()))?;
     tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
     if !tls {
         return Ok(Box::new(tcp));

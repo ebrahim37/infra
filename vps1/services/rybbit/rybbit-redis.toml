@@ -1,0 +1,13 @@
+# Rybbit's queue.
+image = "docker.io/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
+check-updates = "digest"
+rootless = true
+publish = ["127.0.0.1:56379:6379"]
+env-file = ["./env/redis.env"]
+volume = ["rybbit-redis:/data"]
+cmd = ["redis-server", "--requirepass", "changeme", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+health-cmd = "redis-cli -a changeme --no-auth-warning ping"
+health-interval = "3s"
+health-timeout = "5s"
+health-retries = 5
+health-start-period = "5s"

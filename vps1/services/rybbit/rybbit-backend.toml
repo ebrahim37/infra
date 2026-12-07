@@ -1,0 +1,24 @@
+# Rybbit analytics API (heartbeat.{{ vps1.base_domain }}/api).
+image = "ghcr.io/rybbit-io/rybbit-backend:v2.9.3@sha256:2e87bf8be399da2cb5dede1c6edc746abd59472f89e88dc36cc28656875f24a9"
+check-updates = "digest"
+rootless = true
+after = ["rybbit-clickhouse", "rybbit-postgres", "rybbit-redis"]
+network = "pasta:--map-host-loopback,169.254.1.3"
+publish = ["127.0.0.1:55401:3001"]
+env-file = ["./env/clickhouse.env", "./env/postgres.env", "./env/redis.env", "./env/backend.env"]
+env = [
+    "NODE_ENV=production",
+    "CLICKHOUSE_HOST=http://169.254.1.3:54679",
+    "POSTGRES_HOST=169.254.1.3",
+    "POSTGRES_PORT=52721",
+    "REDIS_HOST=169.254.1.3",
+    "REDIS_PORT=56379",
+]
+# LOCAL PATCH, see WARNING.md: a backport of upstream 63e8198 (rybbit#1221/#1368) built against
+# v2.9.3. Remove or regenerate it when changing the image tag.
+volume = ["./public-overrides/script.js:/app/public/script.js:ro", "./public-overrides/script-full.js:/app/public/script-full.js:ro"]
+health-cmd = "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/api/health"
+health-interval = "3s"
+health-timeout = "5s"
+health-retries = 5
+health-start-period = "10s"

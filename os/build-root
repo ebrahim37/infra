@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds a fresh root filesystem from the declared packages and overlays.
 # usage: build-root <bundle dir> <new root dir>
-# The bundle (made by the client) holds os/, host.env, the host's keys (clients, identity,
+# The bundle (made by the client) holds os/, host.env, relays, the host's keys (clients, identity,
 # boot-identity; regenerate's also secrets-key and luks; an install image's identity and
 # boot-identity are both its install key) and optionally infra.
 set -eu
@@ -23,7 +23,7 @@ echo "$HOST" > "$root/etc/hostname"
 # host.toml's sysctl settings, after os/rootfs/etc/sysctl.d/10-infra.conf.
 [ ! -s "$src/sysctl.conf" ] || cp "$src/sysctl.conf" "$root/etc/sysctl.d/90-host.conf"
 cp "$src/host.env" "$root/etc/infra/host.env"
-cp "$src/clients" "$root/etc/infra/clients"
+cp "$src/clients" "$src/relays" "$root/etc/infra/"
 # The initramfs of an infra.key=remote host serves `infra <host> unlock` with this key (see
 # usr/lib/infra/init).
 case " $CMDLINE " in *" infra.key=remote "*) install -m 0600 "$src/boot-identity" "$root/etc/infra/boot-identity" ;; esac

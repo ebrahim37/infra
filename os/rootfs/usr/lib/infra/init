@@ -63,12 +63,18 @@ open_data() {
 		return
 	fi
 	/usr/lib/infra/net
+	# The time, for the relays' certificates: a board without a clock (a Pi) starts in the past,
+	# when none is valid yet. Plain NTP will do: the time decides only whether a relay looks valid,
+	# never who is at the other end of a connection (see the README's Security model).
+	(until ntpd -n -q -p time.cloudflare.com -p nts.netnod.se >/dev/null 2>&1; do sleep 5; done) &
+	ntp=$!
 	/usr/lib/infra/bin/infra daemon /etc/infra/boot-identity </dev/null &
 	echo "infra: waiting for \`infra <host> unlock\`"
 	while [ ! -e /dev/mapper/data ]; do sleep 1; done
-	# Lets unlock's answer reach the client; the root starts its own daemon and network.
+	# Lets unlock's answer reach the client; the root starts its own daemon, network and time.
 	sleep 2
-	killall infra udhcpc
+	kill $ntp 2>/dev/null
+	killall infra udhcpc ntpd 2>/dev/null
 	for dev in /sys/class/net/e*; do ip addr flush dev "${dev##*/}"; ip link set "${dev##*/}" down; done
 }
 
@@ -110,7 +116,10 @@ if [ -n "$install" ]; then
 	rm /boot/identity
 	echo "infra: unpacking root $root"
 	tar --xattrs --xattrs-include='*' -xpzf /boot/root.tgz -C "/data/roots/$root" || fail "unpacking root failed"
-	sed -i "s/infra.install/$found/" "/boot/r$root/cmdline.txt"
+	# The kernel command line: a Pi's cmdline.txt, or the EFI boot entry.
+	for f in "/boot/r$root/cmdline.txt" "/boot/loader/entries/r$root.conf"; do
+		[ ! -f "$f" ] || sed -i "s/infra.install/$found/" "$f"
+	done
 	rm /boot/root.tgz
 	umount /boot
 	sync

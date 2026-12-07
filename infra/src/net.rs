@@ -1,52 +1,42 @@
-// Management channel: Noise XK (Noise_XKpsk1+psk2_25519_ChaChaPoly_SHA256, see Noise) between keys
-// both sides know in advance: the client's is in the host's root, the host's is derived from the
-// client's. Like WireGuard, the client's first message ends in a mac1 (see mac1) the host checks
-// before anything else. The client proves its key only in the third message, after the host's fresh
-// ephemeral key, so a replayed first message can never become a session (as with SSH, nothing
-// recorded can be replayed). Two pre-shared keys make it post-quantum: psk1 is derived from the host
-// key (see psk), and psk2 is an ML-KEM-768 shared secret: the first message carries the client's
-// ephemeral ML-KEM key, and the host sends its ciphertext in the clear (hashed into the handshake)
-// before its reply. So recorded sessions stay secret against a quantum computer even once the host
-// key leaks (as X25519 alone keeps them against anyone else). The client's last message also carries
-// an ML-DSA-44 signature of the handshake, so posing as a client takes its key even with a quantum
-// computer and the host key (as SSH's mldsa44-ed25519 keys do). After the handshake, every request is "run this argv", in frames of
-// [kind: u8][payload], each sealed with the next nonce of its direction, sent as [len: u16 BE][ciphertext].
-// Host-side operations are `infra local ...` argvs.
+// Management channel: iroh (QUIC with TLS 1.3, NAT hole punching and relays) between keys both sides
+// know in advance: the client's is in the host's root, the host's is derived from the client's. Each
+// side's iroh key (Ed25519, its endpoint id) is derived from its key file, so a client dials a host
+// by name: its address hints (host.toml) and the shared relay list (see relay_mode) only help find
+// it. No address lookup service is used, so nothing is published.
+//
+// iroh's own authentication is Ed25519, which a quantum computer could forge, so each connection
+// must also have used ML-KEM (X25519MLKEM768, see binding) and both sides prove their keys again,
+// over the connection's TLS exporter: the host with an HMAC under a pre-shared key derived from its
+// key (see psk), the client with an ML-DSA-44 signature. A man in the middle has two connections
+// with two exporters, so neither proof passes it; the client sends nothing else before the host's.
+// After that, every request is "run this argv", in frames of [kind: u8][len: u16 BE][payload] on
+// one QUIC stream. Host-side operations are `infra local ...` argvs.
 use crate::Result;
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
-use ring::agreement::{PrivateKey, UnparsedPublicKey, X25519};
-use ring::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
+use iroh::endpoint::{presets, BindOpts, Connection, Incoming, RecvStream, SendStream};
+use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr};
+use ring::aead::{LessSafeKey, UnboundKey, CHACHA20_POLY1305};
 use ring::signature::{KeyPair, PqdsaKeyPair, ML_DSA_44, ML_DSA_44_SIGNING};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::collections::HashMap;
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::Duration;
 
 pub const PORT: u16 = 7350;
+const ALPN: &[u8] = b"infra/1";
 const REQ: u8 = 0;
 const STDIN: u8 = 1;
 const STDOUT: u8 = 1;
 const STDERR: u8 = 2;
 const EXIT: u8 = 3;
 const EOF: u8 = 4;
-/// A frame's payload: a frame holds at most 65535 bytes, with its 16-byte tag and the kind.
-const MAX_FRAME: usize = 65535 - 16 - 1;
-const NOISE: &str = "Noise_XKpsk1+psk2_25519_ChaChaPoly_SHA256";
-/// ML-KEM-768's encapsulation key and ciphertext.
-const KEM_KEY: usize = 1184;
-const KEM_CT: usize = 1088;
-/// The client's first message (e, es, psk, with its ML-KEM key as the payload; then mac1), the
-/// host's reply (the ML-KEM ciphertext; then e, ee, psk) and the client's last message (s, se, with
-/// its ML-DSA-44 signature as the payload).
-const HELLO_NOISE: usize = 32 + KEM_KEY + 16;
-const HELLO: usize = HELLO_NOISE + 32;
-const REPLY: usize = KEM_CT + 32 + 16;
+/// A frame's payload (its length is a u16).
+const MAX_FRAME: usize = 65535;
+/// An ML-DSA-44 signature, and the host's proof (an HMAC-SHA256).
 const SIG: usize = 2420;
-const FINISH: usize = 48 + SIG + 16;
+const PROOF: usize = 32;
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -116,45 +106,29 @@ pub fn host_key(private_hex: &str, host: &str, kind: &str) -> Result<String> {
     Ok(hex(&derive(private_hex, &format!("infra {kind} v1 {host}"))?))
 }
 
-/// The X25519 key of a key file, derived like every other key made from it.
-fn dh_key(private_hex: &str) -> Result<PrivateKey> {
-    Ok(PrivateKey::from_private_key(&X25519, &derive(private_hex, "infra x25519 v1")?).map_err(|_| "invalid key")?)
+/// The iroh key of a key file, derived like every other key made from it.
+fn iroh_key(private_hex: &str) -> Result<SecretKey> {
+    Ok(SecretKey::from_bytes(&derive(private_hex, "infra iroh v1")?))
 }
 
+/// A key file's public key: its iroh endpoint id.
 pub fn public_key(private_hex: &str) -> Result<String> {
-    Ok(hex(dh_key(private_hex)?.compute_public_key()?.as_ref()))
+    Ok(iroh_key(private_hex)?.public().to_string())
 }
 
-/// The ML-DSA-44 key of a key file, which clients sign the handshake with.
+/// The ML-DSA-44 key of a key file, which clients sign the connection with.
 fn sig_key(private_hex: &str) -> Result<PqdsaKeyPair> {
     Ok(PqdsaKeyPair::from_seed(&ML_DSA_44_SIGNING, &derive(private_hex, "infra mldsa44 v1")?).map_err(|_| "invalid key")?)
 }
 
-/// A client key's line in a host's /etc/infra/clients: its X25519 and ML-DSA-44 public keys.
+/// A client key's line in a host's /etc/infra/clients: its endpoint id and ML-DSA-44 public key.
 pub fn client_line(private_hex: &str) -> Result<String> {
     Ok(format!("{} {}", public_key(private_hex)?, hex(sig_key(private_hex)?.public_key().as_ref())))
 }
 
-/// What a client signs: the handshake hash after its last DH, which covers everything sent so far.
-fn signed(h: &[u8; 32]) -> Vec<u8> {
-    [&b"infra client v1 "[..], h].concat()
-}
-
-fn dh(me: &PrivateKey, peer: &[u8]) -> Result<[u8; 32]> {
-    Ok(ring::agreement::agree(me, UnparsedPublicKey::new(&X25519, peer), "key exchange failed", |k| Ok(k.try_into().unwrap()))?)
-}
-
-/// psk1, mixed into the handshake with the host key `private_hex`, so that neither side can be faked
-/// by breaking X25519 (as a quantum computer could).
-fn psk(private_hex: &str) -> Result<[u8; 32]> {
-    derive(private_hex, "infra psk v1")
-}
-
-/// WireGuard's mac1: a keyed hash of the first message under the host's public key. Only clients
-/// know that key (it is derived from the client key), so a stranger's connection is dropped after
-/// this one hash, before any curve arithmetic.
-fn mac1_key(host_public: &[u8]) -> ring::hmac::Key {
-    ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &[b"infra mac1 v1 ", host_public].concat())
+/// The pre-shared key of the host key `private_hex`, which the host proves itself with (HMAC-SHA256).
+fn psk(private_hex: &str) -> Result<ring::hmac::Key> {
+    Ok(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &derive(private_hex, "infra psk v1")?))
 }
 
 fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
@@ -163,216 +137,103 @@ fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     c.sign().as_ref().try_into().unwrap()
 }
 
-/// Noise's HKDF: three outputs for `ikm` under the chaining key `ck`.
-fn hkdf(ck: &[u8], ikm: &[u8]) -> [[u8; 32]; 3] {
-    let t = hmac(ck, &[ikm]);
-    let a = hmac(&t, &[&[1]]);
-    let b = hmac(&t, &[&a, &[2]]);
-    [a, b, hmac(&t, &[&b, &[3]])]
-}
-
 /// ChaCha20-Poly1305 with a 32-byte key (panics on any other length).
 pub fn cipher(k: &[u8]) -> LessSafeKey {
     LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, k).unwrap())
 }
 
-fn nonce(n: u64) -> Nonce {
-    let mut b = [0u8; 12];
-    b[4..].copy_from_slice(&n.to_le_bytes());
-    Nonce::assume_unique_for_key(b)
+/// The relays of a relays file (see client::relays): one URL per line, or `n0` for n0's public
+/// relays. A host connects to the closest one; clients try each to reach it.
+fn relay_mode(text: &str) -> Result<RelayMode> {
+    let mut urls: Vec<RelayUrl> = vec![];
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        match l {
+            "n0" => urls.extend(RelayMode::Default.relay_map().urls::<Vec<_>>()),
+            _ => urls.push(l.parse().map_err(|e| format!("relay {l}: {e}"))?),
+        }
+    }
+    Ok(if urls.is_empty() { RelayMode::Disabled } else { RelayMode::custom(urls) })
 }
 
-/// Noise's CipherState: a key, and the nonce of its next message.
-struct Cipher(LessSafeKey, u64);
-
-impl Cipher {
-    fn new(k: &[u8]) -> Cipher {
-        Cipher(cipher(k), 0)
-    }
-
-    fn seal(&mut self, ad: &[u8], plain: &[u8]) -> Vec<u8> {
-        let mut data = plain.to_vec();
-        self.0.seal_in_place_append_tag(nonce(self.1), Aad::from(ad), &mut data).unwrap();
-        self.1 += 1;
-        data
-    }
-
-    fn open(&mut self, ad: &[u8], data: &[u8]) -> Option<Vec<u8>> {
-        let mut buf = data.to_vec();
-        let plain = self.0.open_in_place(nonce(self.1), Aad::from(ad), &mut buf).ok()?.to_vec();
-        self.1 += 1;
-        Some(plain)
-    }
+/// The runtime iroh runs on. The rest stays synchronous: it waits for iroh with block_on.
+fn block_on<F: Future>(f: F) -> F::Output {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap()).block_on(f)
 }
 
-/// Noise's symmetric state (the Noise spec, section 5.2) with SHA-256 and ChaCha20-Poly1305.
-struct Noise {
-    ck: [u8; 32],
-    h: [u8; 32],
-    k: Option<Cipher>,
+/// An endpoint with the iroh key of `private_hex`: a host's on UDP `port`, a client's on any.
+async fn endpoint(private_hex: &str, port: Option<u16>, relays: &str) -> Result<Endpoint> {
+    let mut b = Endpoint::builder(presets::Minimal).secret_key(iroh_key(private_hex)?).relay_mode(relay_mode(relays)?);
+    if let Some(port) = port {
+        b = b.alpns(vec![ALPN.to_vec()]).clear_ip_transports().bind_addr(("0.0.0.0", port))?
+            .bind_addr_with_opts(("::", port), BindOpts::default().set_is_required(false))?;
+    }
+    Ok(b.bind().await?)
 }
 
-impl Noise {
-    /// Starts an XK handshake with the responder's static key `rs` (its pre-message).
-    fn new(rs: &[u8]) -> Noise {
-        // The protocol name is longer than a hash, so it is hashed; the prologue is empty.
-        let h = sha256(&[NOISE.as_bytes()]);
-        let mut s = Noise { ck: h, h, k: None };
-        s.mix_hash(&[]);
-        s.mix_hash(rs);
-        s
+/// What both sides prove they hold their keys for: the connection's TLS exporter. It must have
+/// used ML-KEM, as both sides prefer (only n0's relays get X25519 alone), so its keys stay secret
+/// against a quantum computer.
+fn binding(conn: &Connection) -> Result<[u8; 32]> {
+    let data = conn.handshake_data().and_then(|d| d.downcast::<noq::crypto::rustls::HandshakeData>().ok());
+    if data.and_then(|d| d.negotiated_key_exchange_group) != Some(rustls::NamedGroup::X25519MLKEM768) {
+        return Err("the connection did not use ML-KEM".into());
     }
-
-    fn mix_hash(&mut self, data: &[u8]) {
-        self.h = sha256(&[&self.h, data]);
-    }
-
-    /// Noise's HKDF, its outputs into ck, and k (and with `psk` h too, as MixKeyAndHash).
-    fn mix_key(&mut self, ikm: &[u8], psk: bool) {
-        let [ck, b, c] = hkdf(&self.ck, ikm);
-        self.ck = ck;
-        let k = if psk {
-            self.mix_hash(&b);
-            c
-        } else {
-            b
-        };
-        self.k = Some(Cipher::new(&k));
-    }
-
-    /// The `e` token of a psk handshake: hashed, and mixed into the key.
-    fn mix_e(&mut self, e: &[u8]) {
-        self.mix_hash(e);
-        self.mix_key(e, false);
-    }
-
-    /// A DH token (es, ee, se): our key `me` with the peer's public key.
-    fn mix_dh(&mut self, me: &PrivateKey, peer: &[u8]) -> Result<()> {
-        Ok(self.mix_key(&dh(me, peer)?, false))
-    }
-
-    /// psk2: the ML-KEM ciphertext, sent in the clear, is hashed (so the transcript covers every
-    /// byte sent), then its shared secret is mixed in.
-    fn mix_kem(&mut self, ct: &[u8], shared: &[u8]) {
-        self.mix_hash(ct);
-        self.mix_key(shared, true);
-    }
-
-    fn encrypt(&mut self, plain: &[u8]) -> Vec<u8> {
-        let data = self.k.as_mut().unwrap().seal(&self.h, plain);
-        self.mix_hash(&data);
-        data
-    }
-
-    fn decrypt(&mut self, data: &[u8]) -> Option<Vec<u8>> {
-        let plain = self.k.as_mut()?.open(&self.h, data)?;
-        self.mix_hash(data);
-        Some(plain)
-    }
-
-    /// The session's keys: initiator to responder, and back.
-    fn split(&self) -> (Cipher, Cipher) {
-        let [a, b, _] = hkdf(&self.ck, &[]);
-        (Cipher::new(&a), Cipher::new(&b))
-    }
+    let mut e = [0u8; 32];
+    conn.export_keying_material(&mut e, b"infra v1", &[]).map_err(|_| "no TLS exporter")?;
+    Ok(e)
 }
 
-/// Handshakes waiting at once, in all and per source (an IPv4 address or IPv6 /48); more are refused.
-const WAITING: usize = 256;
-const PER_SOURCE: usize = 4;
-
-/// A host's key, with what is made from it (the client derives it too, see handshake).
-struct Me {
-    hex: String,
-    dh: PrivateKey,
-    public: Vec<u8>,
-    psk: [u8; 32],
-    mac1: ring::hmac::Key,
+/// What the host (its HMAC) or a client (its signature) proves its key for, given exporter `e`.
+fn proven(side: &str, e: &[u8; 32]) -> Vec<u8> {
+    [format!("infra {side} v1 ").as_bytes(), e].concat()
 }
 
-impl Me {
-    fn new(hex: String) -> Result<Me> {
-        let dh = dh_key(&hex)?;
-        let public = dh.compute_public_key()?.as_ref().to_vec();
-        Ok(Me { psk: psk(&hex)?, mac1: mac1_key(&public), dh, public, hex })
+/// The host's side of a connection, within 5 seconds (see daemon): a trusted client's iroh key,
+/// ML-KEM, then its signature, answered with the host's proof. Returns the session's stream and the
+/// client's endpoint id.
+async fn accept(incoming: Incoming, psk: &ring::hmac::Key) -> Result<(Connection, Reader, Writer, String)> {
+    let conn = incoming.accept()?.await?;
+    let e = binding(&conn)?;
+    let peer = conn.remote_id().to_string();
+    // The trusted client keys are part of the root (see os/build-root).
+    let clients = std::fs::read_to_string("/etc/infra/clients").unwrap_or_default();
+    let sig_pub = clients.lines().find_map(|l| l.split_once(' ').filter(|(k, _)| *k == peer).map(|(_, s)| s.trim().to_string()));
+    let sig_pub = unhex(&sig_pub.ok_or("untrusted client")?)?;
+    let (mut send, mut recv) = conn.accept_bi().await?;
+    let mut sig = vec![0u8; SIG];
+    recv.read_exact(&mut sig).await?;
+    ring::signature::UnparsedPublicKey::new(&ML_DSA_44, sig_pub).verify(&proven("client", &e), &sig).map_err(|_| "bad signature")?;
+    send.write_all(ring::hmac::sign(psk, &proven("host", &e)).as_ref()).await?;
+    Ok((conn, Reader(recv), Writer(send), peer))
+}
+
+/// A session's frames from the peer.
+struct Reader(RecvStream);
+
+impl Reader {
+    async fn next(&mut self) -> Result<(u8, Vec<u8>)> {
+        let mut head = [0u8; 3];
+        self.0.read_exact(&mut head).await?;
+        let mut data = vec![0; u16::from_be_bytes([head[1], head[2]]) as usize];
+        self.0.read_exact(&mut data).await?;
+        Ok((head[0], data))
     }
-}
 
-/// Reads exactly `buf.len()` bytes before `deadline`.
-fn read_by(tcp: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Option<()> {
-    let mut got = 0;
-    while got < buf.len() {
-        tcp.set_read_timeout(Some(deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?)).ok()?;
-        got += tcp.read(&mut buf[got..]).ok().filter(|n| *n > 0)?;
-    }
-    Some(())
-}
-
-/// The host's side of the handshake, done within 5 seconds. The first message's mac1 must match,
-/// and it is encrypted to the host's key, so it opens only here; the last one proves a trusted
-/// client key (X25519 and ML-DSA-44). Returns the session's keys (to send, to receive) and that
-/// client's X25519 key.
-fn accept(tcp: &mut TcpStream, me: &Me, clients: &[(String, String)]) -> Option<(Cipher, Cipher, String)> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut hello = [0u8; HELLO];
-    read_by(tcp, &mut hello, deadline)?;
-    let (msg, mac1) = hello.split_at(HELLO_NOISE);
-    ring::hmac::verify(&me.mac1, msg, mac1).ok()?;
-    let (re, kem) = msg.split_at(32);
-    let mut n = Noise::new(&me.public);
-    n.mix_e(re);
-    n.mix_dh(&me.dh, re).ok()?;
-    n.mix_key(&me.psk, true);
-    let (ct, shared) = EncapsulationKey::new(&ML_KEM_768, &n.decrypt(kem)?).ok()?.encapsulate().ok()?;
-    let e = PrivateKey::generate(&X25519).ok()?;
-    let e_pub = e.compute_public_key().ok()?;
-    n.mix_e(e_pub.as_ref());
-    n.mix_dh(&e, re).ok()?;
-    n.mix_kem(ct.as_ref(), shared.as_ref());
-    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
-    tcp.write_all(&[ct.as_ref(), e_pub.as_ref(), &n.encrypt(&[])[..]].concat()).ok()?;
-    let mut finish = [0u8; FINISH];
-    read_by(tcp, &mut finish, deadline)?;
-    let rs = n.decrypt(&finish[..48])?;
-    n.mix_dh(&e, &rs).ok()?;
-    let h = n.h;
-    let sig = n.decrypt(&finish[48..])?;
-    let (peer, sig_pub) = clients.iter().find(|(k, _)| unhex(k).is_ok_and(|k| k == rs))?;
-    ring::signature::UnparsedPublicKey::new(&ML_DSA_44, unhex(sig_pub).ok()?).verify(&signed(&h), &sig).ok()?;
-    tcp.set_read_timeout(None).ok()?;
-    tcp.set_write_timeout(None).ok()?;
-    let (recv, send) = n.split();
-    Some((send, recv, peer.clone()))
-}
-
-/// One direction of a session.
-struct Half {
-    io: TcpStream,
-    c: Cipher,
-}
-
-fn halves(tcp: TcpStream, send: Cipher, recv: Cipher) -> Result<(Half, Half)> {
-    tcp.set_nodelay(true)?;
-    Ok((Half { io: tcp.try_clone()?, c: recv }, Half { io: tcp, c: send }))
-}
-
-impl Half {
     fn read(&mut self) -> Result<(u8, Vec<u8>)> {
-        let mut len = [0u8; 2];
-        self.io.read_exact(&mut len)?;
-        let mut msg = vec![0; u16::from_be_bytes(len) as usize];
-        self.io.read_exact(&mut msg)?;
-        let frame = self.c.open(&[], &msg).ok_or("bad frame")?;
-        let (&kind, data) = frame.split_first().ok_or("empty frame")?;
-        Ok((kind, data.to_vec()))
+        block_on(self.next())
     }
+}
 
+/// A session's frames to the peer.
+struct Writer(SendStream);
+
+impl Writer {
     fn write(&mut self, kind: u8, data: &[u8]) -> Result<()> {
         if data.len() > MAX_FRAME {
             return Err("frame too large".into());
         }
-        let msg = self.c.seal(&[], &[&[kind][..], data].concat());
-        Ok(self.io.write_all(&[&(msg.len() as u16).to_be_bytes()[..], &msg].concat())?)
+        Ok(block_on(self.0.write_all(&[&[kind][..], &(data.len() as u16).to_be_bytes(), data].concat()))?)
     }
 }
 
@@ -394,83 +255,50 @@ fn set_winsize(fd: i32, (rows, cols): (u16, u16)) {
     unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &ws) };
 }
 
-/// A connection's place among the waiting ones (per source), given up once its handshake is over.
-struct Stranger(Arc<Mutex<HashMap<u64, usize>>>, u64);
-
-impl Drop for Stranger {
-    fn drop(&mut self) {
-        let mut waiting = self.0.lock().unwrap();
-        let n = waiting.get_mut(&self.1).unwrap();
-        *n -= 1;
-        if *n == 0 {
-            waiting.remove(&self.1);
-        }
-    }
-}
-
-/// Host side: listens on all IPv4/IPv6 addresses and runs authenticated requests, as the key in
-/// `key_path`. Like the trusted client keys, it is read for each connection, so a new one (from
-/// regenerate or rotate) takes effect at once.
+/// Host side: listens on UDP `port` (all IPv4/IPv6 addresses) and at its closest relay from
+/// /etc/infra/relays, and runs authenticated requests, as the key in `key_path`. The trusted client
+/// keys are read for each connection. A new key or relay list (from sync, regenerate or rotate)
+/// ends the daemon once no session is open, and init starts it again with them.
 pub fn daemon(key_path: String, port: u16) -> Result<()> {
-    let listener = std::net::TcpListener::bind(("::", port))?;
-    // Not the public key: it is the mac1 key, which lets its holder make the host do key exchanges.
-    eprintln!("infra: listening on [::]:{port}");
-    // Like OpenSSH's MaxStartups and PerSourceMaxStartups: until its handshake is done (within 5s),
-    // a connection is a stranger, 4 at a time per source (an IPv4 address or an IPv6 /48, what one
-    // site usually gets) and 256 in all. So one machine cannot lock clients out; many machines can,
-    // as with SSH, and no daemon stops a flood that fills the network link. Authenticated sessions are
-    // not limited: whoever holds the client key can run anything anyway.
-    let waiting = Arc::new(Mutex::new(HashMap::new()));
-    let mut me: Option<Arc<Me>> = None;
-    for tcp in listener.incoming() {
-        let Ok((addr, mut tcp)) = tcp.and_then(|t| Ok((t.peer_addr()?, t))) else {
-            std::thread::sleep(Duration::from_millis(100)); // e.g. out of file descriptors
-            continue;
-        };
-        let source = match addr.ip().to_canonical() {
-            std::net::IpAddr::V4(a) => u32::from(a) as u64,
-            std::net::IpAddr::V6(a) => (u128::from(a) >> 80) as u64 | 1 << 63,
-        };
-        {
-            let mut w = waiting.lock().unwrap();
-            if w.values().sum::<usize>() >= WAITING || w.get(&source).is_some_and(|n| *n >= PER_SOURCE) {
-                continue;
+    eprintln!("infra: listening on UDP port {port}");
+    let current = move || (crate::read_trimmed(&key_path), crate::read_trimmed("/etc/infra/relays").unwrap_or("n0".into()));
+    let started = current();
+    let key = started.0.clone().ok_or("cannot read the host key")?;
+    block_on(async {
+        let ep = endpoint(&key, Some(port), &started.1).await?;
+        let psk = psk(&key)?;
+        // Held by each session: the daemon ends only when this one is left.
+        let open = Arc::new(());
+        let idle = Arc::downgrade(&open);
+        let watched = ep.clone();
+        tokio::spawn(async move {
+            while current() == started || idle.strong_count() > 1 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            *w.entry(source).or_default() += 1;
-        }
-        let stranger = Stranger(waiting.clone(), source);
-        // Derived again only when the file changed.
-        match crate::read_trimmed(&key_path) {
-            Some(hex) if me.as_ref().is_some_and(|m| m.hex == hex) => {}
-            Some(hex) => me = Me::new(hex).ok().map(Arc::new),
-            None => me = None,
-        }
-        let Some(me) = me.clone() else { continue };
-        // Out of threads: this connection is dropped, not the daemon.
-        let _ = std::thread::Builder::new().spawn(move || {
-            // The trusted client keys are part of the root (see os/build-root).
-            let clients = std::fs::read_to_string("/etc/infra/clients").unwrap_or_default();
-            let clients: Vec<(String, String)> = clients.lines().filter_map(|l| {
-                let mut k = l.split_whitespace().map(String::from);
-                Some((k.next()?, k.next()?))
-            }).collect();
-            let accepted = accept(&mut tcp, &me, &clients);
-            drop(stranger);
-            // Strangers are dropped without a word, and without a log line (scanners are many).
-            let Some((send, recv, peer)) = accepted else { return };
-            if let Err(e) = serve(tcp, send, recv, &peer) {
-                eprintln!("infra: {addr}: {e}");
-            }
+            watched.close().await;
         });
-    }
-    Ok(())
+        while let Some(incoming) = ep.accept().await {
+            let (open, psk) = (open.clone(), psk.clone());
+            tokio::spawn(async move {
+                let addr = incoming.remote_addr();
+                // Strangers are dropped without a word, and without a log line (scanners are many).
+                let Ok(Ok((conn, rd, wr, peer))) = tokio::time::timeout(Duration::from_secs(5), accept(incoming, &psk)).await else { return };
+                // Sessions run on their own threads (see Reader, Writer).
+                let _ = std::thread::Builder::new().spawn(move || {
+                    if let Err(e) = serve(&conn, rd, wr, &peer) {
+                        eprintln!("infra: {addr:?}: {e}");
+                    }
+                    drop(open);
+                });
+            });
+        }
+        eprintln!("infra: the host key or relays changed; restarting");
+        Ok(())
+    })
 }
 
-fn serve(tcp: TcpStream, send: Cipher, recv: Cipher, peer: &str) -> Result<()> {
-    let (mut rd, mut wr) = halves(tcp, send, recv)?;
-    rd.io.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let (kind, req) = rd.read()?;
-    rd.io.set_read_timeout(None)?;
+fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str) -> Result<()> {
+    let (kind, req) = block_on(async { tokio::time::timeout(Duration::from_secs(10), rd.next()).await }).map_err(|_| "no request")??;
     if kind != REQ {
         return Err("expected request".into());
     }
@@ -522,6 +350,7 @@ fn serve(tcp: TcpStream, send: Cipher, recv: Cipher, peer: &str) -> Result<()> {
     // Closes our copies of the terminal's other end, so its output ends when the process does.
     drop(cmd);
     let mut open = if req.tty.is_some() { 1 } else { 2 };
+    let gone = conn.clone();
     std::thread::spawn(move || {
         loop {
             match rd.read() {
@@ -536,6 +365,9 @@ fn serve(tcp: TcpStream, send: Cipher, recv: Cipher, peer: &str) -> Result<()> {
                 _ => break,
             }
         }
+        // After its input, the client sends nothing more: it is gone once the connection is.
+        drop(stdin);
+        block_on(gone.closed());
         let _ = tx.send((EXIT, vec![]));
     });
     let output = (|| -> Result<()> {
@@ -556,82 +388,66 @@ fn serve(tcp: TcpStream, send: Cipher, recv: Cipher, peer: &str) -> Result<()> {
     use std::os::unix::process::ExitStatusExt;
     let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
     wr.write(EXIT, &code.to_be_bytes())?;
-    wr.io.shutdown(Shutdown::Write).ok();
-    // Let the client hang up first: closing with its input still arriving would reset the
-    // connection, and the client could lose the exit code.
-    let _ = rx.recv_timeout(Duration::from_secs(5));
+    // Closed once the client has the exit code (it waits for that).
+    wr.0.finish()?;
+    block_on(async { tokio::time::timeout(Duration::from_secs(5), wr.0.stopped()).await.ok() });
+    conn.close(0u32.into(), b"");
     Ok(())
 }
 
 pub struct Target {
+    /// Address hints, host:port.
     pub addresses: Vec<String>,
     /// The (private) keys it may hold, derived from our client keys (see client::host_keys).
     pub keys: Vec<String>,
+    /// The relays it may be reached at (see relay_mode).
+    pub relays: String,
 }
 
-/// A TCP connection to the first of `addr`'s addresses that answers within `timeout`.
-pub fn connect(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
-    let mut last = None;
-    let tcp = addr.to_socket_addrs()?.find_map(|a| TcpStream::connect_timeout(&a, timeout).map_err(|e| last = Some(e)).ok());
-    Ok(tcp.ok_or_else(|| last.map_or("no address".to_string(), |e| e.to_string()))?)
-}
-
-fn handshake(address: &str, key: &str, host_key: &str) -> Result<(TcpStream, Cipher, Cipher)> {
-    let host = Me::new(host_key.to_string())?;
-    let rs = &host.public[..];
-    let mut tcp = connect(address, Duration::from_secs(4))?;
-    tcp.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let e = PrivateKey::generate(&X25519)?;
-    let e_pub = e.compute_public_key()?;
-    let kem = DecapsulationKey::generate(&ML_KEM_768)?;
-    let mut n = Noise::new(rs);
-    n.mix_e(e_pub.as_ref());
-    n.mix_dh(&e, rs)?;
-    n.mix_key(&host.psk, true);
-    let mut hello = [e_pub.as_ref(), &n.encrypt(kem.encapsulation_key()?.key_bytes()?.as_ref())[..]].concat();
-    hello.extend_from_slice(ring::hmac::sign(&host.mac1, &hello).as_ref());
-    tcp.write_all(&hello)?;
-    // A host closes the connection without saying why: another host key or too many connections.
-    let mut reply = [0u8; REPLY];
-    tcp.read_exact(&mut reply).map_err(|e| format!("{e}: the host dropped us (another host key? too many connections from here?)"))?;
-    // Only the holder of the host key can make a reply that opens: this authenticates the host. A
-    // changed ciphertext gives another shared secret, so the reply does not open either.
-    let (ct, re) = (&reply[..KEM_CT], &reply[KEM_CT..KEM_CT + 32]);
-    n.mix_e(re);
-    n.mix_dh(&e, re)?;
-    n.mix_kem(ct, kem.decapsulate(Ciphertext::from(ct))?.as_ref());
-    n.decrypt(&reply[KEM_CT + 32..]).ok_or("the host's reply does not open")?;
-    let s = dh_key(key)?;
-    let mut finish = n.encrypt(s.compute_public_key()?.as_ref());
-    n.mix_dh(&s, re)?;
+/// The client's side of a connection to `host` if it holds `host_key`: ML-KEM, our signature, then
+/// the host's proof.
+async fn handshake(ep: Endpoint, key: String, host: EndpointAddr, host_key: String) -> Result<(Connection, Reader, Writer)> {
+    let conn = ep.connect(host, ALPN).await?;
+    let e = binding(&conn)?;
+    let (mut send, mut recv) = conn.open_bi().await?;
     let mut sig = [0u8; SIG];
-    sig_key(key)?.sign(&signed(&n.h), &mut sig).map_err(|_| "signing failed")?;
-    finish.extend(n.encrypt(&sig));
-    tcp.write_all(&finish)?;
-    tcp.set_read_timeout(None)?;
-    let (send, recv) = n.split();
-    Ok((tcp, send, recv))
+    sig_key(&key)?.sign(&proven("client", &e), &mut sig).map_err(|_| "signing failed")?;
+    send.write_all(&sig).await?;
+    // A host drops an untrusted client without a word.
+    let mut got = [0u8; PROOF];
+    recv.read_exact(&mut got).await.map_err(|e| format!("the host dropped us (does it trust this client key, {}?): {e}", public_key(&key).unwrap_or_default()))?;
+    ring::hmac::verify(&psk(&host_key)?, &proven("host", &e), &got).map_err(|_| "the host's proof is wrong")?;
+    Ok((conn, Reader(recv), Writer(send)))
+}
+
+/// Connects to the host by each of the keys it may hold (all at once), at its address hints and
+/// relays, within 15 seconds.
+async fn connect(target: &Target, key: &str) -> Result<(Endpoint, Connection, Reader, Writer)> {
+    let ep = endpoint(key, None, &target.relays).await?;
+    let mut addrs: Vec<TransportAddr> = target.addresses.iter().flat_map(|a| a.to_socket_addrs().into_iter().flatten()).map(TransportAddr::Ip).collect();
+    addrs.extend(relay_mode(&target.relays)?.relay_map().urls::<Vec<_>>().into_iter().map(TransportAddr::Relay));
+    let mut tries = tokio::task::JoinSet::new();
+    for host_key in &target.keys {
+        let addr = EndpointAddr::from_parts(iroh_key(host_key)?.public(), addrs.clone());
+        tries.spawn(handshake(ep.clone(), key.to_string(), addr, host_key.clone()));
+    }
+    let mut last = crate::Error::from("no host keys");
+    let found = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(t) = tries.join_next().await {
+            match t? {
+                Ok(s) => return Ok(s),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }).await;
+    let (conn, rd, wr) = found.map_err(|_| "the host did not answer within 15s")??;
+    Ok((ep, conn, rd, wr))
 }
 
 /// Client side: runs `req` on the host and returns its exit code. `input` of None forwards our stdin.
 pub fn exec(target: &Target, key: &str, req: Request, input: Option<Vec<u8>>) -> Result<i32> {
-    let mut last = String::from("no addresses configured");
-    let mut session = None;
-    // During a client key rotation the host has one of two keys, and the first message must be
-    // encrypted to the right one, so each is tried in turn.
-    'found: for a in &target.addresses {
-        for host_key in &target.keys {
-            match handshake(a, key, host_key) {
-                Ok(s) => {
-                    session = Some(s);
-                    break 'found;
-                }
-                Err(e) => last = format!("{a}: {e}"),
-            }
-        }
-    }
-    let (tcp, send, recv) = session.ok_or(last)?;
-    let (mut rd, mut wr) = halves(tcp, send, recv)?;
+    let (_ep, conn, mut rd, mut wr) = block_on(connect(target, key))?;
     wr.write(REQ, &serde_json::to_vec(&req)?)?;
     let _raw = req.tty.is_some().then(RawMode::enable);
     // Not waited for: stdin may never reach EOF.
@@ -646,22 +462,18 @@ pub fn exec(target: &Target, key: &str, req: Request, input: Option<Vec<u8>>) ->
         }
         wr.write(EOF, &[])
     });
-    let mut answered = false;
-    loop {
-        let frame = rd.read();
-        // The host checks our key only after the handshake, and drops us without a word.
-        if frame.is_err() && !answered {
-            return Err(format!("the host dropped us (does it trust this client key, {}?)", public_key(key).unwrap_or_default()).into());
-        }
-        answered = true;
-        match frame {
+    let code = loop {
+        match rd.read() {
             Ok((STDOUT, d)) => std::io::stdout().write_all(&d).and_then(|_| std::io::stdout().flush())?,
             Ok((STDERR, d)) => std::io::stderr().write_all(&d)?,
-            Ok((EXIT, d)) if d.len() == 4 => return Ok(i32::from_be_bytes(d.try_into().unwrap())),
+            Ok((EXIT, d)) if d.len() == 4 => break i32::from_be_bytes(d.try_into().unwrap()),
             Ok(_) => return Err("unexpected frame".into()),
             Err(e) => return Err(format!("connection lost: {e}").into()),
         }
-    }
+    };
+    // The host closes the connection once it knows we have the exit code.
+    block_on(async { tokio::time::timeout(Duration::from_secs(1), conn.closed()).await.ok() });
+    Ok(code)
 }
 
 pub fn terminal_size() -> Option<(u16, u16)> {

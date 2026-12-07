@@ -23,7 +23,10 @@ tar --xattrs --xattrs-include='*' -C "$work/root" -czf "$work/boot/root.tgz" .
 mb=$(( $(du -sm "$work/boot" | cut -f1) * 2 + 64 ))
 rm -f "$work/disk.img"
 truncate -s $(( mb + 1 ))M "$work/disk.img"
-printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk -q "$work/disk.img"
+# FAT32 (c) for a Pi's firmware, an EFI system partition (ef) for EFI firmware.
+type=c
+[ "$(. "$src/host.env"; echo "$BOOT")" = rpi ] || type=ef
+printf 'label: dos\nstart=2048, type=%s, bootable\n' "$type" | sfdisk -q "$work/disk.img"
 mformat -i "$work/disk.img@@1M" -F -N "$serial" -v BOOT ::
 mcopy -s -i "$work/disk.img@@1M" "$work/boot"/* ::
 echo "infra: $work/disk.img ($(( mb + 1 )) MiB)"

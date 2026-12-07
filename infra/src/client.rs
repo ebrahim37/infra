@@ -16,13 +16,27 @@ fn client_key() -> String {
     read_trimmed(&path).unwrap_or_else(|| die(&format!("cannot read key {path} (create one with `infra keygen`)")))
 }
 
+/// A file next to the private key.
+fn config_path(name: &str) -> PathBuf {
+    Path::new(&default_key_path()).with_file_name(name)
+}
+
 /// What the client knows without the repo, next to the private key: HOSTS/<host> holds the host's
 /// addresses, written by runs inside the repo from host.toml. Host keys need no such file: they
 /// are derived from the client key (see host_keys).
 const HOSTS: &str = "hosts";
 
 fn hosts_path(host: &str) -> PathBuf {
-    Path::new(&default_key_path()).with_file_name(HOSTS).join(host)
+    config_path(HOSTS).join(host)
+}
+
+/// RELAYS lists the iroh relays that hosts wait at and clients reach them through (see
+/// net::relay_mode); without it, n0's public ones. Hosts get it with every sync, install and
+/// regenerate, their cncs with sync.
+const RELAYS: &str = "relays";
+
+fn relays() -> String {
+    std::fs::read_to_string(config_path(RELAYS)).unwrap_or_else(|_| "n0\n".into())
 }
 
 /// INSTALLING/<host> holds the install key of the host's latest `install` image: random, so no other
@@ -31,7 +45,7 @@ fn hosts_path(host: &str) -> PathBuf {
 const INSTALLING: &str = "installing";
 
 fn installing_path(host: &str) -> PathBuf {
-    Path::new(&default_key_path()).with_file_name(INSTALLING).join(host)
+    config_path(INSTALLING).join(host)
 }
 
 /// The repo's addresses for a host when inside it (remembered for use outside the repo),
@@ -258,7 +272,7 @@ fn rotation_key(suffix: &str) -> Option<String> {
 }
 
 /// The keys a host gets with sync, regenerate and rotate: the client keys it trusts (ours, and
-/// key.next during a rotation), the keys derived from ours, and the LUKS keys the disk must open
+/// key.next during a rotation), the relays (see RELAYS), the keys derived from ours, and the LUKS keys the disk must open
 /// with (ours), gets (key.next) or loses (key.old); see the host's `boot luks`. An `install` image
 /// gets only the first three, with its install key as identity and boot key: the image is
 /// worthless once `sync` has replaced both (and restaged a remote-unlock initramfs).
@@ -267,6 +281,7 @@ fn key_files(b: &mut Vec<u8>, host: &str, install: Option<&str>) -> Result<()> {
     let next = rotation_key("next");
     let clients = [Some(&key), next.as_ref()].into_iter().flatten().map(|k| net::client_line(k).map(|p| p + "\n")).collect::<Result<String>>()?;
     append(b, "clients", clients.as_bytes(), 0o644);
+    append(b, RELAYS, relays().as_bytes(), 0o644);
     for (file, kind) in [("identity", "host"), ("boot-identity", "boot")] {
         let k = match install {
             Some(k) => k.to_string(),
@@ -336,7 +351,7 @@ fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str
 
 /// `host`, or with `boot` its initramfs (infra.key=remote), for client key `key`.
 fn target(repo: Option<&Repo>, host: &str, key: &str, boot: bool) -> Result<Target> {
-    Ok(Target { addresses: addresses(repo, host)?, keys: host_keys(key, host, boot)? })
+    Ok(Target { addresses: addresses(repo, host)?, keys: host_keys(key, host, boot)?, relays: relays() })
 }
 
 fn remote(repo: Option<&Repo>, host: &str, argv: Vec<String>, input: Option<Vec<u8>>, tty: bool) -> Result<i32> {
@@ -477,6 +492,7 @@ fn rekey(repo: Option<&Repo>, host: &str, sync: bool) -> Result<i32> {
     if sync {
         let read = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
         append(&mut b, "config/key", &read(&default_key_path())?, 0o600);
+        append(&mut b, &format!("config/{RELAYS}"), relays().as_bytes(), 0o600);
         for h in known_hosts() {
             append(&mut b, &format!("config/{HOSTS}/{h}"), &read(&hosts_path(&h).to_string_lossy())?, 0o600);
         }

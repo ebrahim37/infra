@@ -1,0 +1,21 @@
+# Rybbit's event store. Every Rybbit image is pinned together: see update-rybbit/SKILL.md.
+image = "docker.io/clickhouse/clickhouse-server:26.3.17.4@sha256:85c434814ac8905e5648027ce926f74ab067edd6aadbccb6c0c165cd3571ea49"
+check-updates = "digest"
+rootless = true
+publish = ["127.0.0.1:54679:8123"]
+env-file = ["./env/clickhouse.env"]
+# Lets the backend provision the least-privilege `rybbit_query` user (custom SQL queries,
+# dashboards) with SQL at startup.
+env = ["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1"]
+volume = [
+    "rybbit-clickhouse:/var/lib/clickhouse",
+    "./clickhouse-config/network.xml:/etc/clickhouse-server/config.d/network.xml:ro",
+    "./clickhouse-config/logging_rules.xml:/etc/clickhouse-server/config.d/logging_rules.xml:ro",
+    "./clickhouse-config/resource_limits.xml:/etc/clickhouse-server/config.d/resource_limits.xml:ro",
+    "./clickhouse-config/user_settings.xml:/etc/clickhouse-server/users.d/user_settings.xml:ro",
+]
+health-cmd = "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
+health-interval = "3s"
+health-timeout = "5s"
+health-retries = 5
+health-start-period = "10s"

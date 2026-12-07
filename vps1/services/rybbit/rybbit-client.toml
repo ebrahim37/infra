@@ -1,0 +1,8 @@
+# Rybbit's web app (heartbeat.{{ vps1.base_domain }}).
+image = "ghcr.io/rybbit-io/rybbit-client:v2.9.3@sha256:39947e9e4da4248de27f78e2fa691eb86654945dff7b74c1d732b78f13273fb3"
+check-updates = "digest"
+rootless = true
+after = ["rybbit-backend"]
+publish = ["127.0.0.1:52363:3002"]
+env-file = ["./env/client.env"]
+env = ["NODE_ENV=production"]

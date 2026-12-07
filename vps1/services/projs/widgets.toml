@@ -1,0 +1,7 @@
+# Widgets service: runs the cnc's ~/projs (cnc-data/projs/widgets) with bun.
+image = "docker.io/oven/bun:alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
+rootless = true
+publish = ["127.0.0.1:26281:3000"]
+volume = ["/data/volumes/cnc-data/projs/widgets:/src:ro", "./entrypoint.sh:/usr/local/bin/entrypoint.sh:ro", "projs-widgets-node:/app/node_modules"]
+workdir = "/app"
+cmd = ["/usr/local/bin/entrypoint.sh"]

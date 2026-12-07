@@ -1,0 +1,7 @@
+# File converter (convertx.{{ vps1.base_domain }}, behind tinyauth).
+image = "ghcr.io/c4illin/convertx:latest@sha256:6259e0c1e063120b1ddbc6937372a83be58182b2c9dc82264f58e100907b3e51"
+rootless = true
+after = ["caddy"]
+publish = ["127.0.0.1:58321:3000"]
+env = ["ALLOW_UNAUTHENTICATED=true"]
+volume = ["convertx-data:/app/data"]

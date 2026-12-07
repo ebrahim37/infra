@@ -1,11 +1,16 @@
-# netcup VPS (x86_64, no TPM): the initramfs waits for `infra vps1 unlock`.
+# netcup VPS (x86_64, UEFI, no TPM): the initramfs waits for `infra vps1 unlock`.
 address = ["vps1.ebra.dev:7350"]
 arch = "x86_64"
 boot = "efi"
-packages = ["linux-lts"]
+# linux-firmware-none: a VM needs no device firmware (linux-lts would pull in all of it).
+# systemd-boot boots the roots (see usr/lib/infra/boot); tzdata for containers' `tz`.
+packages = ["linux-lts", "linux-firmware-none", "systemd-boot", "tzdata"]
 cmdline = "infra.key=remote"
 # IPv4 comes from DHCP; IPv6 is static.
 ip = ["2a0a:4cc0:2000:9c0b::1/64 fe80::1"]
 dns = ["1.1.1.1", "1.0.0.1"]
+[sysctl]
 # IPv6 is static: no router advertisements (another VPS on the segment could send some).
-sysctl = { "net.ipv6.conf.default.accept_ra" = 0 }
+"net.ipv6.conf.default.accept_ra" = 0
+# Rootless containers publish DNS (53) and HTTP(S) (80, 443).
+"net.ipv4.ip_unprivileged_port_start" = 53

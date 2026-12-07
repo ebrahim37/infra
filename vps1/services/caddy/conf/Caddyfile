@@ -1,0 +1,158 @@
+{
+	grace_period 5s
+}
+
+(protected) {
+	route {args[0]} {
+		forward_auth 169.254.1.3:19491 {
+			uri /api/auth/caddy
+			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		}
+		reverse_proxy {args[1:]}
+	}
+}
+
+http://headscale.{$BASE_DOMAIN} {
+	handle /generate_204 {
+		respond 204
+	}
+
+	handle {
+		redir https://{host}{uri}
+	}
+}
+
+*.{$BASE_DOMAIN} {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output file /var/log/access.log
+		format console
+	}
+
+	@pc-pub host pc-pub.{$BASE_DOMAIN}
+	reverse_proxy @pc-pub 100.64.0.3:3390
+
+	@mba-pub host mba-pub.{$BASE_DOMAIN}
+	reverse_proxy @mba-pub 100.64.0.4:3390
+
+	@tinyauth host tinyauth.{$BASE_DOMAIN}
+	reverse_proxy @tinyauth 169.254.1.3:19491
+
+	@pocketid host auth.{$BASE_DOMAIN}
+	reverse_proxy @pocketid 169.254.1.3:18467
+
+	@widgets host widgets.{$BASE_DOMAIN}
+	reverse_proxy @widgets 169.254.1.3:26281
+
+	@wealthgate host wealthgate-api.{$BASE_DOMAIN}
+	reverse_proxy @wealthgate 169.254.1.3:15647
+
+	@orion host orion-api.{$BASE_DOMAIN}
+	reverse_proxy @orion 169.254.1.3:9010
+
+	@cf host cf-api.{$BASE_DOMAIN}
+	import protected @cf 169.254.1.3:20177
+	@cf-front host cf-front.{$BASE_DOMAIN}
+	reverse_proxy @cf-front 169.254.1.3:3390
+
+	@cash host cash-api.{$BASE_DOMAIN}
+	@cash_book1_bypass {
+		host cash-api.{$BASE_DOMAIN}
+		path /basicbalance/Book1.csv
+		query auth={env.CSV_AUTH_TOKEN}
+	}
+	route @cash {
+		handle @cash_book1_bypass {
+			reverse_proxy 169.254.1.3:20077 {
+				header_up -auth
+			}
+		}
+		handle {
+			forward_auth 169.254.1.3:19491 {
+				uri /api/auth/caddy
+				copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+			}
+			reverse_proxy 169.254.1.3:20077
+		}
+	}
+	@cash-front host cash-front.{$BASE_DOMAIN}
+	reverse_proxy @cash-front 169.254.1.3:3390
+
+	@vaultwarden host vaultwarden.{$BASE_DOMAIN}
+	reverse_proxy @vaultwarden 169.254.1.3:62297 {
+		header_up X-Real-IP {remote_host}
+	}
+
+	@glance host glance.{$BASE_DOMAIN}
+	import protected @glance 169.254.1.3:50734
+
+	@convertx host convertx.{$BASE_DOMAIN}
+	import protected @convertx 169.254.1.3:58321
+
+	@watch host watch.{$BASE_DOMAIN}
+	reverse_proxy @watch 169.254.1.3:47913
+
+	@ntfy-watch {
+		host ntfy-watch.{$BASE_DOMAIN}
+		header auth {env.NTFY_WATCH_AUTH_TOKEN}
+	}
+	reverse_proxy @ntfy-watch 100.64.0.1:2586 {
+		header_up -auth
+		flush_interval -1 # stream each message as ntfy writes it
+	}
+
+	@navidrome-watch {
+		host navidrome-watch.{$BASE_DOMAIN}
+		header auth {env.NAVIDROME_WATCH_TOKEN}
+	}
+	reverse_proxy @navidrome-watch 100.64.0.2:4533 {
+		header_up -auth
+	}
+
+	@beszel host beszel.{$BASE_DOMAIN}
+	reverse_proxy @beszel 169.254.1.3:58090
+
+	@hs host headscale.{$BASE_DOMAIN}
+	route @hs {
+		@headplane path /admin*
+		reverse_proxy @headplane 169.254.1.3:56977
+
+		@api path /api/*
+		handle @api {
+			@preflight method OPTIONS
+			handle @preflight {
+				header Access-Control-Allow-Origin "*"
+				header Access-Control-Allow-Methods "GET"
+				header Access-Control-Allow-Headers "Authorization, Content-Type, Accept"
+				header Access-Control-Max-Age "86400"
+				respond "" 204
+			}
+			header {
+				Access-Control-Allow-Origin "*"
+				Access-Control-Expose-Headers "Content-Length, Content-Type"
+				Vary "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+			}
+			reverse_proxy 169.254.1.3:54624
+		}
+
+		handle {
+			reverse_proxy 169.254.1.3:54624
+		}
+	}
+
+	@rybbit host heartbeat.{$BASE_DOMAIN}
+	route @rybbit {
+		handle /api/* {
+			reverse_proxy 169.254.1.3:55401 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		handle {
+			reverse_proxy 169.254.1.3:52363 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+	}
+}

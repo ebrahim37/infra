@@ -1,6 +1,7 @@
 /usr/lib/infra/bin/infra
 /usr/lib/infra/net
 /etc/infra/clients
+/etc/infra/relays
 /etc/infra/host.env
 /etc/infra/boot-identity
 /usr/share/udhcpc/default.script

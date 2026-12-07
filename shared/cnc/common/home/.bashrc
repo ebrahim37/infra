@@ -23,3 +23,4 @@ alias i="infra ${HOSTNAME%%.*}"
 alias hx="infra ${HOSTNAME%%.*} exec --"
 
 [ -f /etc/alpine-release ] && alias clean-cache="sudo apk cache clean && pnpm store prune"
+[ -f /etc/arch-release ] && alias yay="ya" clean-cache="ya -Yc --noconfirm && ya -Scc --noconfirm && pnpm store prune"

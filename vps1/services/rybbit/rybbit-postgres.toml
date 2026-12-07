@@ -1,0 +1,12 @@
+# Rybbit's database.
+image = "docker.io/library/postgres:17.4@sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930ad"
+check-updates = "digest"
+rootless = true
+publish = ["127.0.0.1:52721:5432"]
+env-file = ["./env/postgres.env"]
+volume = ["rybbit-postgres:/var/lib/postgresql/data"]
+health-cmd = "pg_isready -U frog -d analytics"
+health-interval = "3s"
+health-timeout = "5s"
+health-retries = 5
+health-start-period = "10s"

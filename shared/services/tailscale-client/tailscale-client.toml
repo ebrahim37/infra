@@ -13,6 +13,8 @@ env = [
     "TS_AUTH_ONCE=true",
     "TS_HOSTNAME={{ host.hostname }}",
     "TS_DEBUG_FIREWALL_MODE=nftables",
+    # WireGuard's UDP port, per host (0: any free one).
+    "TS_TAILSCALED_EXTRA_ARGS=--port={{ host.tailscale_port }}",
     "TS_ROUTES={{ host.tailscale_routes }}",
     "TS_EXTRA_ARGS=--login-server=https://headscale.{{ vps1.base_domain }} --advertise-exit-node",
 ]

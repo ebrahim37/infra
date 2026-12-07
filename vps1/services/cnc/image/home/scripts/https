@@ -1,0 +1,12 @@
+#!/bin/sh
+# https <port> [http-server args]: http-server with Caddy's wildcard certificate (*.ebra.dev), read
+# from the host into a temporary directory removed afterwards.
+set -eu
+port=$1
+shift
+c=/data/volumes/caddy-data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/wildcard_.ebra.dev/wildcard_.ebra.dev
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+infra "${HOSTNAME%%.*}" exec -- cat "$c.crt" > "$d/cert.pem"
+infra "${HOSTNAME%%.*}" exec -- cat "$c.key" > "$d/key.pem"
+sudo "$HOME/.local/share/pnpm/bin/http-server" "$@" -p "$port" --log-ip --ssl --cert "$d/cert.pem" --key "$d/key.pem" --robots

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Boot partition glue. Each root <id> gets r<id>/ on the boot partition with its own kernel,
-# initramfs, device trees and cmdline.txt.
+# initramfs and (Pi) device trees and cmdline.txt. A staged root is tried once: on a Pi by the
+# firmware's tryboot (tryboot.txt), with EFI by systemd-boot's boot counting (its entry
+# loader/entries/r<id>+1.conf, marked bad if it is not committed, so the root before it boots again).
 #   boot stage <root dir> <id> [try]        stage root <id> on this host: as default, or for one tryboot
 #   boot stage <root dir> <id> <dir> <uuid> stage it into <dir>, an image's BOOT with FAT UUID <uuid>
 #   boot commit                             after a successful tryboot, make the running root default
@@ -68,13 +70,13 @@ stage() {
 	[ "$BOOT" = rpi ] && features="$features infra-rpi"
 	# Only a remote-unlock root has a boot key (see os/build-root).
 	[ ! -f "$root/etc/infra/boot-identity" ] || features="$features infra-remote"
-	dir=$out/r$id
+	dir=$out/r$id cmdline="$CMDLINE panic=10 infra.root=$id $data"
 	rm -rf "$dir.new"
 	mkdir -p "$dir.new"
 	mkinitfs -b "$root" -P "$root/etc/mkinitfs/features.d" -F "$features" -i "$root/usr/lib/infra/init" -o "$dir.new/initramfs" "$kver"
 	cp "$root"/boot/vmlinuz-* "$dir.new/"
-	echo "$CMDLINE panic=10 infra.root=$id $data" > "$dir.new/cmdline.txt"
 	if [ "$BOOT" = rpi ]; then
+		echo "$cmdline" > "$dir.new/cmdline.txt"
 		# Firmware files are shared; device trees and overlays live under os_prefix. A Pi 4 loads only
 		# start4.elf and fixup4.dat (bootcode.bin is in its EEPROM).
 		cp "$root"/boot/start4.elf "$root"/boot/fixup4.dat "$out/"
@@ -89,23 +91,39 @@ stage() {
 		cfg=config.txt
 		[ "$mode" = try ] && cfg=tryboot.txt
 		put "$dir/config.txt" "$out/$cfg"
+	else
+		# systemd-boot, at the path firmware boots without a boot entry. It boots the entry with the
+		# highest version that is not bad: the staged root once, then the newest committed one.
+		mkdir -p "$out/EFI/BOOT" "$out/loader/entries"
+		put "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$out/EFI/BOOT/BOOTX64.EFI"
+		entry=$out/loader/entries/r$id
+		rm -f "$entry.conf" "$entry"+*.conf
+		[ "$mode" = try ] && entry=$entry+1
+		printf '%s\n' "title infra root $id" 'sort-key infra' "version $id" "linux /r$id/$(cd "$root/boot" && ls vmlinuz-*)" \
+			"initrd /r$id/initramfs" "options $cmdline" > "$entry.new"
+		mv "$entry.new" "$entry.conf"
 	fi
 	sync
 }
 
 commit() {
-	flag=/proc/device-tree/chosen/bootloader/tryboot
-	[ -e $flag ] && [ "$(od -An -tx1 $flag | tr -d ' \n')" = 00000001 ] || return 0
+	id=$(arg infra.root) flag=/proc/device-tree/chosen/bootloader/tryboot
 	mount_boot
-	id=$(arg infra.root)
-	put "$mnt/r$id/config.txt" "$mnt/config.txt"
-	rm -f "$mnt/tryboot.txt"
+	if [ -e $flag ] && [ "$(od -An -tx1 $flag | tr -d ' \n')" = 00000001 ]; then
+		put "$mnt/r$id/config.txt" "$mnt/config.txt"
+		rm -f "$mnt/tryboot.txt"
+	elif trial=$(ls "$mnt/loader/entries/r$id"+*.conf 2>/dev/null); then
+		mv "$trial" "$mnt/loader/entries/r$id.conf"
+	else
+		umount "$mnt"
+		return 0
+	fi
 	sync
 	echo "infra: root $id is now the default"
 	# The old root was only the trial boot's fallback; the repo rebuilds anything else.
 	for dir in /data/roots/[0-9]*; do
 		old=${dir##*/}
-		[ "$old" = "$id" ] || rm -rf "$dir" "$mnt/r$old"
+		[ "$old" = "$id" ] || rm -rf "$dir" "$mnt/r$old" "$mnt/loader/entries/r$old.conf" "$mnt/loader/entries/r$old"+*.conf
 	done
 	umount "$mnt"
 }
