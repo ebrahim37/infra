@@ -1,0 +1,3 @@
+# vps1 runs the tailnet's control server: tailscale gets its address only once headscale is up.
+include = "../../shared/tailscale-client/tailscale-client.cont.toml"
+after = ["headscale"]

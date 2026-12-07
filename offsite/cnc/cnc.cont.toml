@@ -1,0 +1,6 @@
+# offsite's cnc: Alpine under openrc-init (the rest is shared/cnc/cnc.toml).
+include = "../../shared/cnc/cnc.toml"
+build = ["../../shared/cnc/common", "../../shared/cnc/alpine", "image"]
+from = { BASE = "docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf" }
+# crun starts openrc-init in a leaf cgroup, so controllers can be delegated to nested containers.
+annotation = ["run.oci.delegate-cgroup=init"]

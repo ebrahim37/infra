@@ -1,0 +1,4 @@
+# Cash backend: runs the cnc's ~/projs (cnc-data/projs/cash/back).
+include = "bun.toml"
+publish = ["127.0.0.1:20077:20077"]
+volume = ["/data/volumes/cnc-data/projs/cash/back:/src:ro", "./entrypoint.sh:/usr/local/bin/entrypoint.sh:ro", "projs-cash-node:/app/node_modules"]

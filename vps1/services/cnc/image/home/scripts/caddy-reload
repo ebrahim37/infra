@@ -1,3 +1,0 @@
-#!/bin/sh
-# Reloads Caddy's config (vps1/services/caddy/conf/Caddyfile, as last applied).
-exec infra "${HOSTNAME%%.*}" exec caddy -- caddy reload --config /etc/caddy/Caddyfile

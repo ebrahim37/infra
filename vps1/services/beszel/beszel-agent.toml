@@ -1,8 +1,0 @@
-# vps1's Beszel agent: rootless, no disks (no S.M.A.R.T.), rootless containers through the podman API.
-image = "docker.io/henrygd/beszel-agent:0.21.2-alpine@sha256:2ea69d4c9a6690d07368d50762cf606281d96b447cdd411855c87ff4027465d9"
-rootless = true
-after = ["tailscale-client", "headscale"]
-network = "host"
-env = ["LISTEN={{ vps1.tailnet_ipv4 }}:45876", "KEY={{ vps1.beszel_ssh_public_key }}", "DOCKER_HOST=unix:///run/user/990/podman/podman.sock"]
-volume = ["beszel-agent-data:/var/lib/beszel-agent", "/run/user/990/podman/podman.sock:/run/user/990/podman/podman.sock:ro"]
-pre = [["sh", "-c", "for i in $(seq 120); do ip -4 addr show dev tailscale0 2>/dev/null | grep -Fq '{{ vps1.tailnet_ipv4 }}/' && exit; sleep 1; done; exit 1"]]

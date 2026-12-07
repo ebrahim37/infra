@@ -1,9 +1,0 @@
-# Wealthgate backend: runs the cnc's ~/projs (cnc-data/projs/wg/back) with bun.
-image = "docker.io/oven/bun:alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
-rootless = true
-publish = ["127.0.0.1:15647:15647"]
-interactive = true
-tty = true
-volume = ["/data/volumes/cnc-data/projs/wg/back:/src:ro", "./entrypoint.sh:/usr/local/bin/entrypoint.sh:ro", "projs-wg-node:/app/node_modules"]
-workdir = "/app"
-cmd = ["/usr/local/bin/entrypoint.sh"]

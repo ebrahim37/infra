@@ -1,0 +1,7 @@
+# Routing for the smartwatch helper: OSRM foot, bicycle and car (see osrm-run.sh).
+include = "sandbox.toml"
+image = "ghcr.io/project-osrm/osrm-backend:v26.9.0-debian@sha256:8a1b1bc938412f15f9b5b32d794c4ec6bf4a85dfbbabfa0a014b70b187edb53b"
+publish = ["127.0.0.1:47915:5001", "127.0.0.1:47916:5002", "127.0.0.1:47917:5003"]
+entrypoint = "/bin/sh"
+cmd = ["/usr/local/bin/osrm-run"]
+volume = ["./osrm-run.sh:/usr/local/bin/osrm-run:ro", "watch-mapcache:/mapcache:ro"]

@@ -1,0 +1,31 @@
+[package]
+name = "infra"
+edition = "2024"
+
+# The sources sit next to this file (src/ is the crate), not in a src/ of their own.
+[[bin]]
+name = "infra"
+path = "main.rs"
+
+[dependencies]
+# The management channel (see src/net.rs). No portmapper: hosts do not ask routers (UPnP, NAT-PMP,
+# PCP) to open a port, nor parse what LAN devices answer; hole punching and the relays reach them.
+iroh = { version = "1.6.0", default-features = false, features = ["tls-aws-lc-rs"] }
+# Only for the type of iroh's TLS handshake data (see net::binding).
+noq = { version = "1.6.0", default-features = false }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time"] }
+libc = "0.2.191"
+# aws-lc-rs under ring's name (it has ring's API): rustls needs it for post-quantum TLS, so one crypto library does all.
+ring = { package = "aws-lc-rs", version = "1.19.0" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# The HTTP client (see http.rs); iroh brings it anyway, with these features.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+toml = { version = "1.2.3", default-features = false, features = ["display", "parse", "serde"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true

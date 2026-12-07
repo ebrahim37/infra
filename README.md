@@ -7,13 +7,14 @@ and reconciles containers declared in this repo.
 ## Layout
 
 ```
-infra/                 the Rust crate (client, host daemon, protocol)
+src/                   the Rust crate (client, host daemon, protocol) and its build.sh
 os/                    host root: package list, rootfs overlay, initramfs init, image builder
 <host>/host.toml       address, listen_port, arch, boot, cmdline, packages,
                        ip ("addr/prefix [gateway]", static IPv4 replaces DHCP), dns,
                        sysctl (table, as the root's /etc/sysctl.d/90-host.conf)
-<host>/services/<stack>/*.toml   container declarations (symlink shared stacks from shared/services/)
-shared/                shared stacks and cnc image parts
+<host>/<stack>/<name>.cont.toml   container declarations (symlink shared stacks from shared/);
+                       other .toml files there are pieces declarations include
+shared/                shared stacks, cnc image parts and files declarations include
 secrets.toml           encrypted values (`infra secrets`); sections per host plus `shared`
 ```
 
@@ -26,19 +27,21 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
    trusted client; every other key (host, boot, LUKS, secrets) is derived from it. Another client
    (or a cnc, after `sync`) gets a copy.
 2. Podman. For hosts of another arch: binfmt for that arch and an infra binary built for it
-   (`infra/build.sh --arm` → `infra/objects/target-arm/aarch64-unknown-linux-musl/release/infra`; also
+   (`src/build.sh --arm` → `src/objects/target-arm/aarch64-unknown-linux-musl/release/infra`; also
    `--x86`), passed as `--infra-bin`.
 3. Optionally `~/.config/infra/relays`: iroh relay URLs, one per line, where `n0` stands for n0's
    public relays (also what a missing file means), e.g. `https://relay.example.com` then `n0` as the fallback.
 
 ## New host
 
-1. Create `<host>/host.toml`, `<host>/services/`, and the host's section in `secrets.toml` (`infra secrets`).
+1. Create `<host>/host.toml`, the host's declarations in `<host>/`, and the host's section in `secrets.toml` (`infra secrets`).
 2. `infra <host> install [--infra-bin <path>]` → `out/<host>/disk.img`, with a random install key
    (for `infra.key=remote` also as its initramfs's boot key), new for every image and kept in
    `~/.config/infra/installing/<host>`, so no first contact is trust on first use. Only this client
    accepts it, and only until the host's first `sync`, so the image (and any older one) is harmless
-   once the host is set up. It holds no other key (no secrets key, no LUKS key).
+   once the host is set up. Until then a copy of the image is the host: whoever runs it can take the
+   first `sync` (client key included) through the relays, from anywhere, so sync right away and keep
+   copies of the image to yourself. It holds no other key (no secrets key, no LUKS key).
 3. Write the image to the boot disk (check the target disk first).
 4. First boot (`infra.install` in the kernel cmdline): the initramfs gets the unlock key (see
    below), creates the data partition on the rest of the disk (the one whose BOOT partition
@@ -60,19 +63,23 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
 | Reboots unattended | yes | no: `infra <host> unlock` each boot | yes | yes |
 | Disk taken alone | stays locked | stays locked | depends on the file | readable |
 | Whole machine taken | unlocks, and gives away every host (see Security model) | stays locked | unlocks | readable |
-| Weak spot | anyone booting the Pi can read the OTP | BOOT is not authenticated (below) | — | nothing is encrypted |
+| Weak spot | anyone booting the Pi can read the OTP; BOOT is not authenticated (below) | BOOT is not authenticated (below) | — | nothing is encrypted |
 
 - Every keyed disk also opens with its derived LUKS key, HKDF-SHA256 of the client key per host
   name (added by `sync` and `regenerate`, replaced by `rotate`).
   `infra <host> recovery-key` prints it, e.g. to open an `otp` disk whose Pi died:
   `cryptsetup open /dev/sdX2 data` on another machine. It changes with every `rotate`.
 - `otp`: a random 256-bit key programmed into the OTP on first boot (irreversible, once per board).
+  BOOT is not authenticated here either: whoever can write the disk, even briefly and with the Pi
+  powered off, can replace the initramfs with one that keeps or sends out the OTP key (or anything
+  on the unlocked disk) at the next boot, which then looks normal.
 - `remote`: the initramfs gets an address (DHCP and host.toml's `ip`) and the time (plain NTP,
   for the relays' certificates on boards without a clock), and runs infra (reachable through the
   relays too, so behind NAT as well) with a separate boot key (derived from the client key, like the host key). `infra <host> unlock` sends
   the derived LUKS key, so it works anywhere the client key is; also at install, where it
   formats the volume (with the install key until the first `sync`). The boot key sits unencrypted on BOOT, so someone with a
-  disk copy *and* control of the network path could impersonate the host and catch the key.
+  copy of BOOT (a snapshot or backup will do) can pose as the initramfs and catch the key at the next
+  `unlock`: through the relays, from anywhere, with no position on the network path needed.
   Nor is anything else on BOOT authenticated (no Secure Boot or TPM): whoever can write the disk,
   such as the VPS provider, can replace the initramfs and catch the key at the next `unlock`,
   without touching the network.
@@ -180,8 +187,12 @@ themselves.
 ## Containers
 
 A declaration's keys are infra's (`image`, `build`, `from`, `rootless`, `volume`, `env-file`,
-`secret`, `pre`, `post`, `after`, `login`, `cmd`, `file-owner`, `check-updates`) or
-podman flags (`network = "host"`, `tty = true`, ...). Volumes: `name:/dst` → `/data/volumes/name`,
+`secret`, `pre`, `post`, `after`, `login`, `cmd`, `file-owner`, `check-updates`, `include`) or
+podman flags (`network = "host"`, `tty = true`, ...). A declaration is `<name>.cont.toml`;
+`include = "../../shared/cnc/cnc.toml"` (or a list) takes another file's keys as if written in
+the declaration (paths stay relative to the declaration); the declaration's own keys replace
+them. `after` waits for a dependency to run and, with a `health-cmd`, to be healthy
+(tailscale-client's: its tailnet address is up). Volumes: `name:/dst` → `/data/volumes/name`,
 `./path:/dst` → a rendered repo file or directory (a directory is always mounted read-only, so a
 container cannot plant symlinks where the host writes as root; executable files stay
 executable), `/abs:/dst` → a host path. `env-file = ["./x.env"]` is rendered the same way. No
@@ -208,7 +219,7 @@ with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of 
 runs none by itself without systemd), starts containers that stopped by themselves (not those
 stopped with `stop`; at most once a minute, so a crash loop is slowed down) and, when one has
 been down or unhealthy for 10 minutes, sends an alert, and another when it is back. Where to is a
-declaration holding only a `[notify]` table (`shared/services/notify`): `ntfy = "http(s)://host/topic"`,
+declaration holding only a `[notify]` table (`shared/notify`): `ntfy = "http(s)://host/topic"`,
 and/or email over SMTP with TLS (`smtp = "smtps://host"`, `smtp-user`, `smtp-password`, `from`,
 `to`; `from` may be `Name <address>`), used when ntfy fails or is not set. infra sends them itself (no container, no curl);
 `infra <host> notify [text]` sends a test each way.
@@ -224,30 +235,38 @@ declaration alone.
 
 ## Security model
 
-- API: iroh (QUIC with TLS 1.3) between Ed25519 keys that are HKDF-SHA256 of each side's key file.
-  A client dials a host by its key, at host.toml's `address` hints and through the relays, with hole
+- API: iroh (QUIC with TLS 1.3). A host's Ed25519 key is HKDF-SHA256 of its key file; a client
+  makes a new one for each run (clients sharing the client key would otherwise share an endpoint
+  id, and a relay keeps only the newest connection of one). A client dials a host by its key, at host.toml's `address` hints and through the relays, with hole
   punching, so no port needs forwarding. No address lookup service is used: nothing is published.
   Relays forward only ciphertext, but see endpoint ids, IP addresses and traffic timing. Each
   connection must have negotiated X25519MLKEM768 (both ends check), so recorded sessions stay
   sealed against a quantum computer (n0's relays offer only X25519, which is fine for the
   connections to them: they carry ciphertext). Ed25519 is not post-quantum, so both sides prove
-  their keys again over the connection's TLS exporter: the host with an HMAC under a pre-shared key
+  their keys over the connection's TLS exporter: the host with an HMAC under a pre-shared key
   (HKDF-SHA256 of the host key), the client with an ML-DSA-44 signature, and the client sends
   nothing else before the host's proof. A man in the middle has two connections with two
   exporters, so neither proof gets through it, even with a quantum computer. A stolen host key
-  lets its holder pose as that host, never run commands on it; but posing as the host, it gets
+  lets its holder pose as that host (from anywhere: it waits at the relays like the host), never
+  run commands on it; but posing as the host, it gets
   what clients send: the client key with the next `sync`. The host's key (and its initramfs's) is
   HKDF-SHA256 of the client key per host name, so clients recompute it and pin nothing; install
   images hold another one (see New host). A host's `/etc/infra/clients` holds each trusted client
-  key's endpoint id and ML-DSA-44 public key. Anyone who reaches the port can finish a QUIC
-  handshake; an untrusted key is then dropped without a word or a log line. Sessions are not
-  limited: they hold the client key, which can do anything anyway.
+  key's name and ML-DSA-44 public key. Anyone who reaches the port can finish a QUIC handshake
+  and send a signature; an untrusted one is then dropped without a word or a log line. Up to
+  1024 connections may be in their handshake (5 seconds at most); a new one is always let in and,
+  past that, ends the oldest handshake it counts against: its source's (4 per IPv4
+  address, IPv6 /48 or relayed endpoint id), the relayed ones' (half at most) or anyone's. A
+  client's handshake takes well under a second and a flood's stall 5, so a flood keeps clients out
+  only by sending over 1024 new connections during each of their handshakes (about 10 Mbit/s of
+  QUIC Initials), and never gets in. Sessions are not limited: they hold the client key, which can
+  do anything anyway; `status` lists them.
 - Relays (`~/.config/infra/relays`, see Client setup): hosts get the list with `sync`, `install` and
   `regenerate` (as `/etc/infra/relays` in every root and a remote-unlock initramfs), their cncs
   with `sync`. A host waits at the closest relay; clients try them all.
 - Time comes over NTS (chrony), not plain NTP.
 - Host keys come with `sync`, every `regenerate` and `rotate` (which write `/data/state/identity`;
-  the daemon restarts with it once no session is open). They change only with the client key: during a
+  the daemon restarts with it once no session is open; `status` says when it waits for one). They change only with the client key: during a
   rotation clients also accept those derived from `key.old`. A leaked host key is replaced by
   replacing the client key (`infra rotate`).
 - `/data/state` (host identity, secrets key) and `/data/infra` (cnc keys) are root-only directories;

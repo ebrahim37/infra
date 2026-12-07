@@ -1,0 +1,8 @@
+# What Rybbit's services with a health check include. Every Rybbit image is pinned together (see
+# update-rybbit/SKILL.md): only digests move.
+rootless = true
+check-updates = "digest"
+health-interval = "3s"
+health-timeout = "5s"
+health-retries = 5
+health-start-period = "10s"

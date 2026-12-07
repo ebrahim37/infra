@@ -1,0 +1,11 @@
+# The tailnet's DNS server (ad blocking), on the tailnet address only.
+image = "docker.io/spx01/blocky:latest@sha256:04a5467be7b950b04e0070a50bf6d5e8b701f60ca58dc5753f514390dc884092"
+rootless = true
+after = ["tailscale-client"]
+publish = ["{{ vps1.tailnet_ipv4 }}:53:53", "{{ vps1.tailnet_ipv4 }}:53:53/udp"]
+volume = [
+    "./additional_allow.txt:/app/additional_allow.txt:ro",
+    "./additional_deny.txt:/app/additional_deny.txt:ro",
+    "./config.yml:/app/config.yml:ro",
+    "blocky-logs:/logs:U",
+]
