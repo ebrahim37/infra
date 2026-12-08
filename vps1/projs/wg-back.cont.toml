@@ -1,4 +1,4 @@
-# Wealthgate backend: runs the cnc's ~/projs (cnc-data/projs/wg/back).
+# wealthgate backend: runs the cnc's ~/projs (cnc-data/projs/wg/back)
 include = "bun.toml"
 publish = ["127.0.0.1:15647:15647"]
 interactive = true

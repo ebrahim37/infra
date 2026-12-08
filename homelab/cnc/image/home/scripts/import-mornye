@@ -1,6 +1,7 @@
 #!/bin/sh
-# Moves Mornye's downloads into Navidrome's library, with ReplayGain tags. Both volumes belong to
-# the rootless user (uid 990), hence sudo; what lands in the library is 990's again.
+# moves mornye's downloads into navidrome's library, with replaygain tags
+# both volumes belong to the rootless user (uid 990), hence sudo, and what lands in the library is
+# 990's again
 set -eu
 inbox=/volumes/mornye-downloads
 library=/volumes/navidrome-music/library

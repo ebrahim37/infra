@@ -1,5 +1,5 @@
 #!/bin/sh
-# As root (sudo ~/scripts/croc), with its own config directory.
+# as root (sudo ~/scripts/croc), with its own config directory
 [ "$(id -u)" = 0 ] && root=-root
 mkdir -p "/var/tmp/croc${root:-}-config"
 CROC_CONFIG_DIR=/var/tmp/croc${root:-}-config \

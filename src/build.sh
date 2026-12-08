@@ -1,13 +1,12 @@
 #!/bin/sh
-# Release builds of infra (static musl) into objects/target-<arch>/<target>/release/infra. cargo runs in
-# cross-rs's image for the target (https://github.com/cross-rs/cross), which holds that target's C
-# toolchain (aws-lc is C), so even arm64 builds natively, without emulation. Rust comes from rustup,
-# inside the container.
+# release builds of infra (static musl) into objects/target-<arch>/<target>/release/infra
+# cargo runs in cross-rs's image for the target (https://github.com/cross-rs/cross), which holds
+# that target's C toolchain (aws-lc is C), so even arm64 builds natively, without emulation
+# rust comes from rustup, inside the container
 # usage: ./build.sh [--x86] [--arm]   (both when neither is given)
-# objects/ (ignored by git through its own .gitignore) is the cache: the Rust toolchain (rustup/) and downloaded crates (cargo/), shared, and
-# compiled code per target (target-x86/, target-arm/: the two images have different glibcs, which
-# build scripts link with). Without it everything is fetched and compiled afresh; with it only what
-# changed.
+# objects/ is the cache: the rust toolchain (rustup/) and crates (cargo/), shared, and compiled code
+# per target (target-x86/, target-arm/: the two images have different glibcs, which build scripts
+# link with)
 set -eu
 cd "$(dirname "$0")"
 [ $# -gt 0 ] || set -- --x86 --arm
@@ -23,8 +22,8 @@ for a in "$@"; do
 		-e RUSTUP_HOME=/objects/rustup -e CARGO_HOME=/objects/cargo -e CARGO_TARGET_DIR=/objects/target-$arch \
 		"ghcr.io/cross-rs/$t:0.2.5@$digest" sh -euc '
 		export PATH=/objects/cargo/bin:$PATH
-		# The C compiler links too: the arm image'"'"'s default linker is a wrapper for Rust < 1.48 that
-		# traces itself to stderr, which cargo shows as a warning.
+		# the C compiler links too: the arm image'"'"'s default linker is a wrapper for rust < 1.48 that
+		# traces itself to stderr, which cargo shows as a warning
 		eval "export CARGO_TARGET_$(echo "$1" | tr a-z- A-Z_)_LINKER=\$CC_$(echo "$1" | tr - _)"
 		command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal
 		rustup -q target add "$1"

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Claude Code statusLine script
-# Left side (pipe-separated):
+# claude code statusLine script
+# left side (pipe-separated):
 #   1. model display name
 #   2. thinking/reasoning effort level (only shown if the model/session reports one)
 #   3. workspace.project_dir, falling back to current_dir (with $HOME shortened to ~)
-# Right side (pipe-separated, right-aligned when terminal width is known):
+# right side (pipe-separated, right-aligned when terminal width is known):
 #   1. percent of context window used
 #   2. total context window size in tokens
 #   3. percent of 5-hour usage limit used
@@ -21,7 +21,6 @@ ctx_size=$(numfmt --to=si $ctx_size_raw)
 five_hour=$(printf '%s' "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
 seven_day=$(printf '%s' "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
 
-# Shorten $HOME to ~ in the displayed project dir.
 case "$project_dir" in
   "$HOME") project_dir="~" ;;
   "$HOME"/*) project_dir="~${project_dir#$HOME}" ;;
@@ -58,10 +57,11 @@ fi
 cols=$(tput cols 2>/dev/null)
 [ -z "$cols" ] && cols="${COLUMNS:-0}"
 
-# Safety margin: the status line's rendered width can be a few columns
+# safety margin: the status line's rendered width can be a few columns
 # narrower than what `tput cols` reports (UI chrome/prefix reserved by
-# Claude Code, or a stale/inaccurate terminal size in the hook's
-# execution context). Reserve a margin so we never overflow and wrap.
+# claude code, or a stale/inaccurate terminal size in the hook's
+# execution context)
+# reserve a margin so we never overflow and wrap
 margin=6
 usable=$(( cols - margin ))
 

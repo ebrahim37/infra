@@ -1,6 +1,6 @@
 #!/bin/sh
-# Serves the helper's active map area (/mapcache/active/tiles.mbtiles) with tileserver-gl and
-# restarts it whenever the helper switches to another area or rebuilds this one.
+# serves the helper's active map area (/mapcache/active/tiles.mbtiles) with tileserver-gl and
+# restarts it whenever the helper switches to another area or rebuilds this one
 set -u
 area() { stat -L -c %i /mapcache/active/area.json 2>/dev/null || echo none; }
 
@@ -9,7 +9,7 @@ rm -f /tmp/.X99-lock
 Xvfb "$DISPLAY" -nolisten unix >/dev/null 2>&1 &
 xvfb=$!
 pid=""
-# PID 1 gets no default signal handling: stop cleanly on podman/systemd stop.
+# PID 1 gets no default signal handling: stop cleanly on podman/systemd stop
 trap 'kill $pid $xvfb 2>/dev/null; exit 0' TERM INT
 
 while :; do

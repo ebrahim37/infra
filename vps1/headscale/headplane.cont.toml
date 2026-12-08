@@ -1,6 +1,7 @@
-# Headscale's web UI (headscale.{{ shared.base_domain }}/admin). It edits headscale's rendered config
-# files (until the next apply). It cannot restart headscale: headscale.yaml edits apply when it
-# restarts; DNS records (a file headscale watches) and the policy (in its database) apply at once.
+# headscale's web UI (headscale.{{ shared.base_domain }}/admin)
+# it edits headscale's rendered config files (until the next apply)
+# it cannot restart headscale: headscale.yaml edits apply when it restarts, while DNS records (a
+# file headscale watches) and the policy (in its database) apply at once
 image = "ghcr.io/tale/headplane:latest@sha256:b053a0a6699d0a67be3f0d9bae8e7dbe35ed67ae8448412adcbad7ea49866faa"
 after = ["headscale", "caddy"]
 network = "pasta:--map-host-loopback,169.254.1.3"

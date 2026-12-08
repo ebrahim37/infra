@@ -1,5 +1,5 @@
-# Roundcube webmail (LAN :63146) on dovecot and postfix; the autologin plugin opens the mailbox
-# (access control is the network's).
+# roundcube webmail (LAN :63146) on dovecot and postfix
+# the autologin plugin opens the mailbox (access control is the network's)
 image = "docker.io/roundcube/roundcubemail:latest@sha256:78658af19b96e0e82071f83e2de2ca5c398bb2157d342a7869fcd64a18c0515a"
 after = ["dovecot", "postfix"]
 publish = ["63146:80"]

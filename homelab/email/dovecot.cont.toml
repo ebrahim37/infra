@@ -1,4 +1,4 @@
-# Local IMAP server (LAN :31143) for the synchronized Maildir.
+# local IMAP server (LAN :31143) for the synchronized maildir
 include = "../keep-id.toml"
 image = "docker.io/dovecot/dovecot:latest@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5"
 publish = ["31143:31143"]

@@ -1,6 +1,7 @@
-# Smartwatch helper (watch.{{ shared.base_domain }}): weather, maps, routing and search for the watch
+# smartwatch helper (watch.{{ shared.base_domain }}): weather, maps, routing and search for the watch
 # companion, built from https://github.com/ebrahim37/esp32-smartwatch (rebuild with `infra vps1 build
-# watch`). watch-tiles and watch-osrm serve the map area it builds in watch-mapcache.
+# watch`)
+# watch-tiles and watch-osrm serve the map area it builds in watch-mapcache
 include = "sandbox.toml"
 build = ["image"]
 from = { RUST = "docker.io/library/rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85", OSRM = "ghcr.io/project-osrm/osrm-backend:v26.9.0-debian@sha256:8a1b1bc938412f15f9b5b32d794c4ec6bf4a85dfbbabfa0a014b70b187edb53b" }

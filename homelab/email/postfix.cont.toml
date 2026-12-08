@@ -1,4 +1,4 @@
-# SMTP relay (LAN :10025) sending as each address through its Gmail or iCloud account.
+# SMTP relay (LAN :10025) sending as each address through its gmail or icloud account
 include = "email-tools.toml"
 cmd = ["/usr/local/bin/postfix-entrypoint"]
 publish = ["10025:25"]

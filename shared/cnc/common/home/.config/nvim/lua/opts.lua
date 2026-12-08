@@ -20,8 +20,8 @@ vim.o.splitkeep = 'screen'
 
 vim.o.undofile = true
 vim.o.swapfile = false
--- Files in /dev/shm (`infra secrets` puts decrypted secrets there) leave no copy on disk: no swap,
--- undo or backup file, and no shada (it keeps yanked text).
+-- files in /dev/shm (`infra secrets` puts decrypted secrets there) leave no copy on disk: no swap,
+-- undo or backup file, and no shada (it keeps yanked text)
 vim.api.nvim_create_autocmd({ 'BufNewFile', 'BufReadPre' }, {
 	pattern = '/dev/shm/*',
 	command = 'setlocal noswapfile noundofile | set nobackup nowritebackup shada=',

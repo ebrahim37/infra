@@ -1,5 +1,5 @@
-# What every projs declaration includes: it copies a project from the cnc's ~/projs (mounted at
-# /src) into /app and runs it with bun (see entrypoint.sh).
+# what every projs declaration includes: it copies a project from the cnc's ~/projs (mounted at
+# /src) into /app and runs it with bun (see entrypoint.sh)
 image = "docker.io/oven/bun:alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 workdir = "/app"
 cmd = ["/usr/local/bin/entrypoint.sh"]

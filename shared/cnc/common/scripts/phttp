@@ -1,5 +1,5 @@
 #!/bin/sh
-# http, listening only on the tailnet address.
+# http, listening only on the tailnet address
 PORT=$1
 shift
 

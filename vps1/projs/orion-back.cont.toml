@@ -1,4 +1,4 @@
-# Orion backend: runs the cnc's ~/projs (cnc-data/projs/orion/back).
+# orion backend: runs the cnc's ~/projs (cnc-data/projs/orion/back)
 include = "bun.toml"
 publish = ["127.0.0.1:9010:9010"]
 interactive = true

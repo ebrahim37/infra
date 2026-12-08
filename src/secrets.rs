@@ -1,8 +1,9 @@
-// secrets.toml: sections of string values, kept in git. The value of every `enc_*` key is stored as
-// "ENC[hex(nonce, ciphertext, tag)]": ChaCha20-Poly1305 under a key derived from the client key
-// (net::secrets_key), with its path (section.key) as associated data, so values cannot be moved.
-// Edits replace only those values in the text (found by the TOML parser, with their positions), so
-// comments, layout and the ciphertext of unchanged values stay as they are.
+// secrets.toml: sections of string values, kept in git
+// every `enc_*` value is stored as
+// "ENC[hex(nonce, ciphertext, tag)]": chacha20-poly1305 under net::secrets_key, with its path
+// (section.key) as associated data, so values cannot be moved
+// edits replace only those values in the text (found by the TOML parser, with their positions), so
+// comments, layout and the ciphertext of unchanged values stay as they are
 use crate::net::{hex, unhex};
 use crate::{At, Result};
 use ring::aead::{Aad, LessSafeKey, Nonce};
@@ -25,7 +26,7 @@ fn seal(key: &LessSafeKey, path: &str, plain: &str) -> Result<String> {
     Ok(format!("ENC[{}{}]", hex(&nonce), hex(&data)))
 }
 
-/// The plaintext of an "ENC[...]" value; None for any other value.
+/// None for any other value
 fn open(key: &LessSafeKey, path: &str, value: &str) -> Option<Result<String>> {
     let sealed = unhex(value.strip_prefix("ENC[")?.strip_suffix(']')?);
     Some((|| {
@@ -39,8 +40,8 @@ fn open(key: &LessSafeKey, path: &str, value: &str) -> Option<Result<String>> {
     })())
 }
 
-/// An `enc_*` value of secrets.toml: its path (section.key), the lines it takes (from its key's line
-/// to the end of its value's, newline included), where its value is, and the value.
+/// its path (section.key), the lines it takes (from its key's line to the end of its value's,
+/// newline included), where its value is, and the value
 struct Enc {
     path: String,
     lines: Range<usize>,
@@ -48,15 +49,14 @@ struct Enc {
     value: String,
 }
 
-/// The start of the line holding `pos`, and the end of the one holding `end` (after its newline).
+/// the start of the line holding `pos`, and the end of the one holding `end` (after its newline)
 fn lines(text: &str, pos: usize, end: usize) -> Range<usize> {
     let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
     start..text[end..].find('\n').map_or(text.len(), |i| end + i + 1)
 }
 
-/// The `enc_*` values of `text`, in order. Each must be a string set as `enc_x = ...` at the start
-/// of a line in a [section] (not as a dotted key or in an inline table), so that the lines `portion`
-/// removes hold that value alone.
+/// each must be a string set as `enc_x = ...` at the start of a line in a [section] (not as a
+/// dotted key or in an inline table), so that the lines `portion` removes hold that value alone
 fn values(text: &str) -> Result<Vec<Enc>> {
     fn walk(text: &str, path: &str, depth: usize, v: &DeValue, out: &mut Vec<Enc>) -> Result<()> {
         let items: Vec<_> = match v {
@@ -91,7 +91,6 @@ fn values(text: &str) -> Result<Vec<Enc>> {
     Ok(out)
 }
 
-/// Replaces the value of every `enc_*` key of `text` with `f(path, value)`.
 fn map(text: &str, mut f: impl FnMut(&str, String) -> Result<String>) -> Result<String> {
     let (mut out, mut at) = (String::new(), 0);
     for e in values(text)? {
@@ -102,7 +101,7 @@ fn map(text: &str, mut f: impl FnMut(&str, String) -> Result<String>) -> Result<
     Ok(out + &text[at..])
 }
 
-/// Refuses a secrets.toml with an `enc_` value that is not encrypted or not set as `values` needs.
+/// refuses an `enc_` value that is not encrypted or not set as `values` needs
 pub fn check(text: &str) -> Result<()> {
     match values(text)?.into_iter().find(|e| !e.value.starts_with("ENC[")) {
         Some(e) => Err(format!("{} is not encrypted: run `infra secrets encrypt`", e.path).into()),
@@ -129,8 +128,7 @@ pub fn decrypt(text: &str, key: &str) -> Result<String> {
     map(text, |path, v| open(&key, path, &v).unwrap_or(Ok(v)))
 }
 
-/// Encrypts the plaintext values of `plain` (secrets.toml after an edit). Values that did not
-/// change keep their ciphertext from `old`, so diffs show only what changed.
+/// values that did not change keep their ciphertext from `old`, so diffs show only what changed
 pub fn encrypt(plain: &str, old: &str, key: &str) -> Result<String> {
     let key = cipher(key)?;
     let kept: HashMap<String, (String, String)> = values(old)?.into_iter()
@@ -145,8 +143,8 @@ pub fn encrypt(plain: &str, old: &str, key: &str) -> Result<String> {
     Ok(sealed)
 }
 
-/// Sets `path` (section.enc_name) to `value`, encrypted: its value is replaced, or a line is added
-/// after its section's last value (or header), or at the end of the file in a new section.
+/// its value is replaced, or a line is added after its section's last value (or header), or at the
+/// end of the file in a new section
 pub fn set(text: &str, path: &str, value: &str, key: &str) -> Result<String> {
     let (section, name) = path.split_once('.').filter(|(_, n)| n.starts_with("enc_") && !n.contains('.')).ok_or("expected section.enc_name")?;
     let sealed = quote(&seal(&cipher(key)?, path, value)?);
@@ -154,7 +152,7 @@ pub fn set(text: &str, path: &str, value: &str, key: &str) -> Result<String> {
         format!("{}{sealed}{}", &text[..e.span.start], &text[e.span.end..])
     } else {
         let doc = DeTable::parse(text).at("secrets.toml")?;
-        // A [section]'s value spans its header; its subsections' headers (also tables) come later.
+        // a [section]'s value spans its header, its subsections' headers (also tables) come later
         let found = doc.get_ref().iter().find(|(k, _)| k.get_ref() == section).map(|(_, v)| match v.get_ref() {
             DeValue::Table(t) => t.values().filter(|v| !(matches!(v.get_ref(), DeValue::Table(_)) && text[v.span()].starts_with('[')))
                 .map(|v| v.span().end).max().unwrap_or(v.span().end),
@@ -173,7 +171,7 @@ pub fn set(text: &str, path: &str, value: &str, key: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Re-encrypts values from the `old` key to `new`; values already under `new` stay as they are.
+/// values already under `new` stay as they are
 pub fn rekey(text: &str, old: &str, new: &str) -> Result<String> {
     let (old, new) = (cipher(old)?, cipher(new)?);
     map(text, |path, v| match open(&new, path, &v) {
@@ -182,8 +180,8 @@ pub fn rekey(text: &str, old: &str, new: &str) -> Result<String> {
     })
 }
 
-/// What a host gets of secrets.toml: the encrypted values of `[shared]` and its own section only
-/// (the plain values of other sections come along, but declarations cannot use them).
+/// what a host gets: the encrypted values of `[shared]` and its own section only (the plain values
+/// of other sections come along, but declarations cannot use them)
 pub fn portion(text: &str, host: &str) -> Result<String> {
     let (mut out, mut at) = (String::new(), 0);
     for e in values(text)? {

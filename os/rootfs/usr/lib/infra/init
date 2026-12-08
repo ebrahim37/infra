@@ -1,8 +1,8 @@
 #!/bin/sh
 # initramfs /init: unlock the LUKS data volume (or, without infra.key, mount the plain one), then
-# switch to /data/roots/<infra.root>. With `infra.install` (first boot of an installer image) it
-# first creates the data volume on the free space after the boot partition and unpacks the root
-# shipped on the boot partition.
+# switch to /data/roots/<infra.root>
+# with `infra.install` (first boot of an installer image) it first creates the data volume on the
+# free space after the boot partition and unpacks the root shipped on the boot partition
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 /bin/busybox mkdir -p /usr/bin /usr/sbin /proc /sys /dev /run /tmp /data /newroot /boot
 /bin/busybox --install -s
@@ -28,13 +28,13 @@ fail() {
 	reboot -f
 }
 
-# Runs "$@" until it succeeds (printing what it prints), for up to 30s while devices show up.
+# up to 30s while devices show up
 wait_for() {
 	for i in $(seq 30); do "$@" 2>/dev/null && return; /usr/lib/infra/boot coldplug; sleep 1; done
 	return 1
 }
 
-# Partition 2 of disk $1: the data partition, which install adds after BOOT.
+# the data partition, which install adds after BOOT
 partition2() {
 	for p in /sys/class/block/"${1#/dev/}"/*/partition; do
 		[ "$(cat "$p")" = 2 ] && echo "/dev/$(basename "${p%/partition}")" && return
@@ -42,14 +42,14 @@ partition2() {
 	return 1
 }
 
-# The disk's own key (OTP or file:) as 64 hex characters, or nothing (blank OTP rows read as zeros).
+# OTP or file:, nothing when blank (blank OTP rows read as zeros)
 own_key() {
 	/usr/lib/infra/boot own-key | grep -v "^0*\$"
 }
 
 # infra.key=tpm: `tpm seal|unseal <name>` (see boot tpm) on BOOT's r<root>/<name>.*: the LUKS key
-# (tpm) sealed to this boot's firmware, Secure Boot state, boot loader and kernel, initramfs and
-# kernel command line (PCRs 0, 4, 7, 9, 12); the boot key (boot), sealed by boot stage.
+# (tpm) sealed to this boot's firmware, secure boot state, boot loader and kernel, initramfs and
+# kernel command line (PCRs 0, 4, 7, 9, 12), and the boot key (boot), sealed by boot stage
 tpm() {
 	wait_for test -e /dev/tpm0 || return 1
 	mount -t vfat "$(findfs "UUID=$bootid")" /boot || return 1
@@ -59,12 +59,12 @@ tpm() {
 	return $r
 }
 
-# Opens LUKS volume $1 as /dev/mapper/data (formatting it first with $2 = format) through
-# /usr/lib/infra/unlock: with the disk's own key, or for infra.key=remote with the key that
+# through /usr/lib/infra/unlock: with the disk's own key, or for infra.key=remote with the key that
 # `infra <host> unlock` sends to infra, run with the boot key (unencrypted on BOOT, except in a tpm
-# host's TPM: it only proves which host is asking). A remote key may be retried; a local one is
-# what it is. infra.key=tpm is remote with the key sealed by the TPM (except at install: the
-# command line changes after it).
+# host's TPM: it only proves which host is asking), a remote key may be retried, a local one is
+# what it is
+# infra.key=tpm is remote with the key sealed by the TPM (except at install: the command line
+# changes after it)
 open_data() {
 	mkdir -p /run/unlock
 	echo "$1" > /run/unlock/dev
@@ -84,12 +84,13 @@ open_data() {
 		return
 	fi
 	/usr/lib/infra/net
-	# The time, for the relays' certificates: a board without a clock (a Pi) starts in the past,
-	# when none is valid yet. Plain NTP will do: the time decides only whether a relay looks valid,
-	# never who is at the other end of a connection (see the README's Security model).
+	# for the relays' certificates: a board without a clock (a pi) starts in the past, when none is
+	# valid yet
+	# plain NTP will do: the time decides only whether a relay looks valid, never who is at the
+	# other end of a connection (see the README's Security model)
 	(until ntpd -n -q -p time.cloudflare.com -p nts.netnod.se >/dev/null 2>&1; do sleep 5; done) &
 	ntp=$!
-	# A tpm host's boot key is in its TPM, except in an install image's initramfs (the install key).
+	# a tpm host's boot key is in its TPM, except in an install image's initramfs (the install key)
 	id=/etc/infra/boot-identity
 	if [ ! -e $id ]; then
 		id=/run/unlock/boot-identity
@@ -98,7 +99,7 @@ open_data() {
 	/usr/lib/infra/bin/infra daemon $id </dev/null &
 	echo "infra: waiting for \`infra <host> unlock\`"
 	while [ ! -e /dev/mapper/data ]; do sleep 1; done
-	# Lets unlock's answer reach the client; the root starts its own daemon, network and time.
+	# lets unlock's answer reach the client, the root starts its own daemon, network and time
 	sleep 2
 	kill $ntp 2>/dev/null
 	killall infra udhcpc ntpd 2>/dev/null
@@ -110,7 +111,7 @@ open_data() {
 	fi
 }
 
-# Changes PCR 9, so that nothing after the initramfs (the root) can unseal the key.
+# so that nothing after the initramfs (the root) can unseal the key
 tpm_done() {
 	TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2 pcrextend 9:sha256=$(printf %064d 0) || echo "infra: cannot extend PCR 9"
 }
@@ -120,12 +121,12 @@ modprobe -a -q dm-crypt ext4 usb-storage uas sd_mod qemu_fw_cfg
 [ -n "$root" ] || fail "no infra.root= on the kernel command line"
 
 if [ -n "$install" ]; then
-	# By the FAT UUID mkimage gave it: another disk labelled BOOT must not get the data partition.
+	# by the FAT UUID mkimage gave it: another disk labelled BOOT must not get the data partition
 	boot=$(wait_for findfs "UUID=$bootid") || fail "boot partition $bootid not found"
 	disk=/dev/$(basename "$(readlink -f "/sys/class/block/${boot#/dev/}/..")")
 	if [ "$key" = otp ] && ! own_key >/dev/null; then
 		echo "infra: programming a new random key into the OTP (one-time, irreversible)"
-		# /dev/random: this early, urandom may not be seeded yet, and this key is permanent.
+		# this early, urandom may not be seeded yet, and this key is permanent
 		k=$(head -c 32 /dev/random | od -An -tx1 | tr -d ' \n')
 		vcmailbox 0x00038081 40 40 0 8 $(echo "$k" | sed 's/......../0x& /g') >/dev/null || fail "OTP write failed"
 		[ "$(own_key)" = "$k" ] || fail "OTP readback mismatch"
@@ -143,17 +144,17 @@ if [ -n "$install" ]; then
 	fi
 	mkfs.ext4 -q -L data -U "$fs" "$dev" || fail "mkfs failed"
 	mount "$dev" /data
-	# rc makes the rest of /data.
+	# rc makes the rest of /data
 	mkdir -p "/data/roots/$root" && mkdir -m 0700 /data/state
 	mount -t vfat "$boot" /boot
-	# The install key: into the data volume, and overwritten on BOOT (FAT rewrites a file's clusters in
-	# place) before removal. `infra <host> sync` replaces it with the host key and brings the rest.
+	# the install key: into the data volume, and overwritten on BOOT (FAT rewrites a file's clusters
+	# in place) before removal, `infra <host> sync` replaces it with the host key and brings the rest
 	(umask 077; cat /boot/identity > /data/state/identity)
 	dd if=/dev/zero of=/boot/identity bs="$(wc -c < /boot/identity)" count=1 conv=notrunc,fsync 2>/dev/null
 	rm /boot/identity
 	echo "infra: unpacking root $root"
 	tar --xattrs --xattrs-include='*' -xpzf /boot/root.tgz -C "/data/roots/$root" || fail "unpacking root failed"
-	# The kernel command line: a Pi's cmdline.txt, or the EFI boot entry.
+	# a pi's cmdline.txt, or the EFI boot entry
 	for f in "/boot/r$root/cmdline.txt" "/boot/loader/entries/r$root.conf"; do
 		[ ! -f "$f" ] || sed -i "s/infra.install/$found/" "$f"
 	done
@@ -165,7 +166,7 @@ elif [ -n "$uuid" ]; then
 	open_data "$part"
 	dev=/dev/mapper/data
 elif [ -n "$data" ]; then
-	# No infra.key: a plain (unencrypted) ext4 data partition.
+	# no infra.key: a plain (unencrypted) ext4 data partition
 	dev=$(wait_for findfs "UUID=$data") || fail "data partition $data not found"
 else
 	fail "no infra.luks= or infra.data= on the kernel command line"

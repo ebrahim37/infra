@@ -1,4 +1,4 @@
-// Client side: reads the repo and sends declarations, files and the encrypted secrets.toml to hosts.
+// client side: reads the repo and sends declarations, files and the encrypted secrets.toml to hosts
 use crate::spec::{relative, strings, Manifest, Source};
 use crate::secrets;
 use crate::net::{self, Request, Target};
@@ -16,23 +16,21 @@ fn client_key() -> String {
     read_trimmed(&path).unwrap_or_else(|| die(&format!("cannot read key {path} (create one with `infra keygen`)")))
 }
 
-/// A file next to the private key.
 fn config_path(name: &str) -> PathBuf {
     Path::new(&default_key_path()).with_file_name(name)
 }
 
-/// What the client knows without the repo, next to the private key: HOSTS/<host> holds the host's
-/// addresses, written by runs inside the repo from host.toml. Host keys need no such file: they
-/// are derived from the client key (see host_keys).
+/// what the client knows without the repo: HOSTS/<host> holds the host's addresses, written by
+/// runs inside the repo from host.toml
+/// host keys need no such file, they are derived from the client key (see host_keys)
 const HOSTS: &str = "hosts";
 
 fn hosts_path(host: &str) -> PathBuf {
     config_path(HOSTS).join(host)
 }
 
-/// RELAYS lists the iroh relays that hosts wait at and clients reach them through (see
-/// net::relay_mode); without it, n0's public ones. Hosts get it with every sync, install and
-/// regenerate, their cncs with sync.
+/// the iroh relays hosts wait at (see net::relay_mode), n0's public ones without it
+/// hosts get it with every sync, install and regenerate, their cncs with sync
 const RELAYS: &str = "relays";
 
 fn relays() -> String {
@@ -40,16 +38,15 @@ fn relays() -> String {
 }
 
 /// INSTALLING/<host> holds the install key of the host's latest `install` image: random, so no other
-/// image (an older one, or what is left of one on a disk) has it. This client accepts it until the
-/// first sync (or regenerate) gives the host its own key and removes the file.
+/// image (an older one, or what is left of one on a disk) has it, accepted until the first sync (or
+/// regenerate) gives the host its own key and removes the file
 const INSTALLING: &str = "installing";
 
 fn installing_path(host: &str) -> PathBuf {
     config_path(INSTALLING).join(host)
 }
 
-/// The repo's addresses for a host when inside it (remembered for use outside the repo),
-/// otherwise the remembered ones.
+/// the repo's when inside it (remembered for use outside the repo), otherwise the remembered ones
 fn addresses(repo: Option<&Repo>, host: &str) -> Result<Vec<String>> {
     let known = read_trimmed(hosts_path(host)).map(|t| t.split_whitespace().map(String::from).collect::<Vec<_>>());
     match (repo.and_then(|r| r.host(host).ok()), known) {
@@ -68,8 +65,8 @@ pub fn known_hosts() -> Vec<String> {
     std::fs::read_dir(hosts_path("")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
-/// The keys `host` (or with `boot` its initramfs) may hold: derived from our client key `key` and,
-/// during a rotation, from key.old; and its install key (both) until its first sync (see INSTALLING).
+/// derived from our client key (and key.old during a rotation), plus its install key until its
+/// first sync (see INSTALLING)
 fn host_keys(key: &str, host: &str, boot: bool) -> Result<Vec<String>> {
     let kind = if boot { "boot" } else { "host" };
     let mut keys = [Some(key.to_string()), rotation_key("old")].into_iter().flatten().map(|k| net::host_key(&k, host, kind)).collect::<Result<Vec<_>>>()?;
@@ -88,21 +85,19 @@ pub struct HostConfig {
     pub cmdline: String,
     #[serde(default)]
     pub packages: Vec<String>,
-    /// Static addresses on the first ethernet interface, "address/prefix [gateway]"; a static IPv4
-    /// address replaces DHCP there.
+    /// static addresses on the first ethernet interface, "address/prefix [gateway]", a static IPv4
+    /// address replaces DHCP there
     #[serde(default)]
     pub ip: Vec<String>,
-    /// Name servers, instead of DHCP's.
+    /// instead of DHCP's
     #[serde(default)]
     pub dns: Vec<String>,
-    /// Kernel settings added to the root's /etc/sysctl.conf.
     #[serde(default)]
     pub sysctl: BTreeMap<String, toml::Value>,
-    /// Where `watch` sends alerts (see notify.rs); rendered by the host, like declarations.
+    /// rendered by the host, like declarations
     pub notify: Option<crate::spec::Notify>,
 }
 
-/// The name of the declaration at `path` (<name>.cont.toml), if it is one.
 pub fn declaration_name(path: &Path) -> Option<String> {
     Some(path.file_name()?.to_str()?.strip_suffix(".cont.toml")?.to_string())
 }
@@ -124,15 +119,14 @@ impl Repo {
             .collect()
     }
 
-    /// <host>/host.toml, with what it includes (see with_includes).
     fn host(&self, name: &str) -> Result<HostConfig> {
         let path = self.root.join(name).join("host.toml");
         Ok(toml::Value::Table(with_includes(&path)?).try_into().at(path.display())?)
     }
 
-    /// Container declarations for a host: every <name>.cont.toml under <host>/ (its other .toml
-    /// files are host.toml and pieces declarations include). Shared ones are symlinks into shared/,
-    /// followed so their `./` and build paths resolve there.
+    /// every <name>.cont.toml under <host>/ (its other .toml files are host.toml and pieces
+    /// declarations include), shared ones are symlinks into shared/, followed so their `./` and
+    /// build paths resolve there
     fn declarations(&self, host: &str) -> Result<BTreeMap<String, PathBuf>> {
         let (dir, mut paths) = (self.root.join(host), vec![]);
         walk(&dir, &mut |p| {
@@ -161,15 +155,15 @@ pub fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) -> Result<()> {
     Ok(())
 }
 
-/// Adds a file to a bundle, what clients upload: entries of [path len: u16][path][mode: u16][size:
-/// u64][data], big-endian, unpacked by host::unpack.
+/// a bundle is entries of [path len: u16][path][mode: u16][size: u64][data], big-endian, unpacked
+/// by host::unpack
 fn append(b: &mut Vec<u8>, path: &str, data: &[u8], mode: u32) {
     for part in [&(path.len() as u16).to_be_bytes()[..], path.as_bytes(), &(mode as u16).to_be_bytes(), &(data.len() as u64).to_be_bytes(), data] {
         b.extend_from_slice(part);
     }
 }
 
-/// The files under `base` (or `base` itself, if a file): path, contents and whether it is executable.
+/// path, contents and whether it is executable
 fn files(base: &Path) -> Result<Vec<(PathBuf, Vec<u8>, bool)>> {
     use std::os::unix::fs::PermissionsExt;
     let mut paths = vec![];
@@ -198,11 +192,10 @@ fn append_dir(b: &mut Vec<u8>, prefix: &str, dir: &Path, mut digest: Option<&mut
     Ok(())
 }
 
-/// A declaration's or host.toml's table. `include = "file"` (or a list; relative to the including
-/// file) takes the keys of shared pieces first, as if written in the including file (a
-/// declaration's `./` and build paths are relative to it too); its own keys, and later includes'
-/// keys, replace earlier ones, except lists (`volume`, `packages`, ...), which add up. Command
-/// lines (`cmd`, `entrypoint`, `login`) are replaced too.
+/// `include = "file"` (or a list, relative to the including file) takes the keys of shared pieces
+/// first, as if written in the including file (a declaration's `./` and build paths are relative to
+/// it too), its own keys and later includes' replace earlier ones, except lists (`volume`,
+/// `packages`, ...), which add up, command lines (`cmd`, `entrypoint`, `login`) are replaced too
 pub fn with_includes(path: &Path) -> Result<toml::Table> {
     let mut own = read_toml(path)?;
     let mut table = toml::Table::new();
@@ -235,8 +228,7 @@ pub fn read_toml(path: &Path) -> Result<toml::Table> {
     std::fs::read_to_string(path)?.parse().at(path.display())
 }
 
-/// Reads one declaration with the `./` files it uses (volumes, env files) and hashes its build
-/// context (with the `from` images), if any.
+/// with the `./` files it uses (volumes, env files) and the hash of its build context and `from` images
 fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     let dir = path.parent().unwrap();
     let mut src = Source { name: name.into(), table: with_includes(path)?, ..Default::default() };
@@ -266,8 +258,8 @@ fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     Ok((src, Some(ctx)))
 }
 
-/// The apply bundle: manifest.json, the still-encrypted secrets.toml and one <name>.ctx build
-/// context per built image. The host renders everything itself.
+/// manifest.json, the still-encrypted secrets.toml and one <name>.ctx build context per built
+/// image, the host renders everything itself
 fn bundle(repo: &Repo, host: &str, contexts_for: &[String]) -> Result<Vec<u8>> {
     let mut b = vec![];
     let mut sources = vec![];
@@ -288,7 +280,7 @@ fn bundle(repo: &Repo, host: &str, contexts_for: &[String]) -> Result<Vec<u8>> {
     Ok(b)
 }
 
-/// The ELF machine and podman platform of a host.toml `arch`.
+/// ELF machine and podman platform
 fn arch_info(arch: &str) -> Result<(u8, &'static str)> {
     match arch {
         "x86_64" => Ok((0x3e, "linux/amd64")),
@@ -297,8 +289,8 @@ fn arch_info(arch: &str) -> Result<(u8, &'static str)> {
     }
 }
 
-/// Reads an infra binary given with `--infra-bin` and checks it is an ELF for `arch` (`copy-bin`,
-/// which needs no repo, leaves that check to the host).
+/// `--infra-bin`
+/// `copy-bin`, which needs no repo, leaves the arch check to the host
 fn infra_bin(path: Option<&str>, arch: &str) -> Result<Option<Vec<u8>>> {
     let Some(path) = path else { return Ok(None) };
     let bin = std::fs::read(path).at(path)?;
@@ -309,7 +301,7 @@ fn infra_bin(path: Option<&str>, arch: &str) -> Result<Option<Vec<u8>>> {
     Ok(Some(bin))
 }
 
-/// A rotation's other client key next to ours: `key.next` (the new one) or `key.old` (retired).
+/// `key.next` (the new one) or `key.old` (retired)
 fn rotation_path(suffix: &str) -> String {
     format!("{}.{suffix}", default_key_path())
 }
@@ -318,11 +310,11 @@ fn rotation_key(suffix: &str) -> Option<String> {
     read_trimmed(rotation_path(suffix))
 }
 
-/// The keys a host gets with sync, regenerate and rotate: the client keys it trusts (ours, and
-/// key.next during a rotation), the relays (see RELAYS), the keys derived from ours, and the LUKS keys the disk must open
-/// with (ours), gets (key.next) or loses (key.old); see the host's `boot luks`. An `install` image
-/// gets only the first three, with its install key as identity and boot key: the image is
-/// worthless once `sync` has replaced both (and restaged a remote-unlock initramfs).
+/// what a host gets with sync, regenerate and rotate: the client keys it trusts (ours, and key.next
+/// during a rotation), the relays, the keys derived from ours, and the LUKS keys the disk must open
+/// with (ours), gets (key.next) or loses (key.old), see the host's `boot luks`
+/// an `install` image gets only the first three, with its install key as identity and boot key, so
+/// the image is worthless once `sync` has replaced both (and restaged a remote-unlock initramfs)
 fn key_files(b: &mut Vec<u8>, host: &str, install: Option<&str>) -> Result<()> {
     let key = client_key();
     let next = rotation_key("next");
@@ -350,7 +342,7 @@ fn key_files(b: &mut Vec<u8>, host: &str, install: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// os/builder.toml's pinned Alpine image (see os/mkimage), and the release it is (hosts run it too).
+/// os/builder.toml's pinned alpine image (see os/mkimage), and its release, which hosts run too
 fn builder(repo: &Repo) -> Result<(String, String)> {
     let path = repo.root.join("os/builder.toml");
     let table: toml::Table = std::fs::read_to_string(&path)?.parse()?;
@@ -363,9 +355,8 @@ fn builder(repo: &Repo) -> Result<(String, String)> {
     }
 }
 
-/// The OS bundle used by `regenerate` and `install`: os/, generated settings and the host's keys
-/// (key_files; an image's are its `install` key). Without `bin`, the host copies its own running
-/// infra into the new root.
+/// for `regenerate` and `install`
+/// without `bin` the host copies its own running infra into the new root
 fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str>) -> Result<Vec<u8>> {
     let h = repo.host(host)?;
     let mut b = vec![];
@@ -396,10 +387,10 @@ fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str
     Ok(b)
 }
 
-/// `host`, or with `boot` its initramfs (infra.key=remote or tpm), for client key `key`.
+/// with `boot`, its initramfs (infra.key=remote or tpm)
 fn target(repo: Option<&Repo>, host: &str, key: &str, boot: bool) -> Result<Target> {
     let keys = host_keys(key, host, boot)?;
-    // Before install's first sync, the host and its initramfs hold the same (install) key.
+    // before install's first sync, the host and its initramfs hold the same (install) key
     let initramfs = if boot { vec![] } else { host_keys(key, host, true)?.into_iter().filter(|k| !keys.contains(k)).collect() };
     Ok(Target { addresses: addresses(repo, host)?, keys, boot: initramfs, relays: relays() })
 }
@@ -434,7 +425,7 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
         let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
         args[..end].iter().map(String::as_str).partition(|a| a.starts_with('-'))
     };
-    // Names of applied containers go to the host as typed, which resolves prefixes itself.
+    // the host resolves prefixes itself
     let names: Vec<String> = words.iter().map(|w| w.to_string()).collect();
     let need = |n: &Vec<String>| if n.is_empty() { die(&format!("{cmd} needs at least one container name")) };
     let none = Some(vec![]);
@@ -526,21 +517,19 @@ fn cnc_name(repo: &Repo, host: &str) -> Result<String> {
     Err(format!("{host} has no cnc container (a declaration with `login`)").into())
 }
 
-/// Hands the host's LUKS key to its initramfs (infra.key=remote), which runs infra with its boot key.
 fn unlock(repo: Option<&Repo>, host: &str) -> Result<i32> {
     let key = client_key();
     let luks = net::luks_key(&key, host)?;
     net::exec(&target(repo, host, &key, true)?, &key, Request::plain(&["/usr/lib/infra/unlock"]), Some(luks.into_bytes()))
 }
 
-/// Sends the host its keys (key_files), which it applies in place with `local rekey`. With `sync`,
-/// also this client's key and host addresses for its cnc (/data/infra/config, mounted as
-/// ~/.config/infra), where host addresses are merged, never deleted.
+/// with `sync`, also this client's key and host addresses for its cnc (/data/infra/config, mounted
+/// as ~/.config/infra), where host addresses are merged, never deleted
 fn rekey(repo: Option<&Repo>, host: &str, sync: bool) -> Result<i32> {
     let mut b = vec![];
     key_files(&mut b, host, None)?;
     if sync {
-        // Every repo host's addresses as its host.toml has them now, not as last remembered.
+        // as host.toml has them now, not as last remembered
         for h in repo.iter().flat_map(|r| r.hosts()) {
             addresses(repo, &h)?;
         }
@@ -558,8 +547,7 @@ fn rekey(repo: Option<&Repo>, host: &str, sync: bool) -> Result<i32> {
     installed(host, code)
 }
 
-/// After a sync or regenerate that exited with `code`: once it worked, the host has its own key, and
-/// its install key is no longer accepted.
+/// once a sync or regenerate worked, the host has its own key and its install key is no longer accepted
 fn installed(host: &str, code: i32) -> Result<i32> {
     if code == 0 {
         let _ = std::fs::remove_file(installing_path(host));
@@ -567,9 +555,10 @@ fn installed(host: &str, code: i32) -> Result<i32> {
     Ok(code)
 }
 
-/// `infra secrets`: edits secrets.toml decrypted in $EDITOR (see edit); the result is encrypted.
-/// For scripts and agents, which should not read secrets: `encrypt` encrypts the plain `enc_*`
-/// values of a secrets.toml edited directly, and `set section.enc_x` sets one from stdin.
+/// edits secrets.toml decrypted in $EDITOR
+/// for scripts and agents, which should not read secrets:
+/// `encrypt` encrypts the plain `enc_*` values of a secrets.toml edited directly, and
+/// `set section.enc_x` sets one from stdin
 pub fn secrets(repo: &Repo, args: &[String]) -> Result<i32> {
     let path = repo.root.join("secrets.toml");
     let key = net::secrets_key(&client_key())?;
@@ -605,9 +594,8 @@ pub fn secrets(repo: &Repo, args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// Edits `text` in $VISUAL or $EDITOR until `save` takes the result (or it is left unchanged). The
-/// file lives in tmpfs (/dev/shm), only for the editor's run; the editor's own copies (swap, undo,
-/// backup files) are its config's business, as with `pass` (see the cnc's vimrc and nvim opts.lua).
+/// the file lives in /dev/shm only for the editor's run, the editor's own copies (swap, undo,
+/// backup files) are its config's business, as with `pass` (see the cnc's vimrc and nvim opts.lua)
 fn edit(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::process::CommandExt;
@@ -615,8 +603,7 @@ fn edit(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Result<()> {
     let dir = format!("/dev/shm/infra-secrets-{}", std::process::id());
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     let file = format!("{dir}/secrets.toml");
-    // Ctrl-C, a hangup (the terminal is gone) and SIGTERM end only the editor, so that this process
-    // always removes the file.
+    // Ctrl-C, a hangup and SIGTERM end only the editor, so this process always removes the file
     const SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGHUP, libc::SIGTERM];
     SIGNALS.iter().for_each(|&s| unsafe { _ = libc::signal(s, libc::SIG_IGN) });
     let r = (|| -> Result<()> {
@@ -647,15 +634,14 @@ fn edit(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Result<()> {
     r
 }
 
-/// `infra rotate` (in the repo): replaces the client key and every key derived from it on all
-/// known hosts and their cncs, without regenerating or rebooting (each host applies its part with
-/// `local rekey`):
-/// 1. key.next is made, and every host trusts it too (keyed disks also open with its LUKS key).
-/// 2. It becomes key (the old one key.old), the repo's secrets.toml is re-encrypted, and every host
+/// replaces the client key and every key derived from it on all known hosts and their cncs,
+/// without regenerating or rebooting:
+/// 1. key.next is made, and every host trusts it too (keyed disks also open with its LUKS key)
+/// 2. it becomes key (the old one key.old), the repo's secrets.toml is re-encrypted, and every host
 ///    gets the keys derived from it (and re-encrypts its copy of secrets.toml), trusts only it, and
-///    its cnc gets it (`sync`).
-/// 3. key.old is deleted.
-/// It stops at the first host that fails; running it again carries on from there.
+///    its cnc gets it (`sync`)
+/// 3. key.old is deleted
+/// it stops at the first host that fails, running it again carries on from there
 pub fn rotate(repo: &Repo) -> Result<i32> {
     let key = default_key_path();
     let (next, old) = (rotation_path("next"), rotation_path("old"));
@@ -699,7 +685,7 @@ fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
     let work = repo.root.join("out").join(host);
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(work.join("src"))?;
-    // Images hold the host key: out/ never goes into git.
+    // images hold the host key
     std::fs::write(repo.root.join("out/.gitignore"), "*\n")?;
     crate::host::unpack(&os_bundle(repo, host, Some(bin), Some(&install_key))?[..], &work.join("src").to_string_lossy(), false, None)?;
     let (_, platform) = arch_info(&h.arch)?;
@@ -709,7 +695,7 @@ fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
         .arg(image)
         .args(["sh", "/work/src/os/mkimage", "/work"])
         .status()?;
-    // Only disk.img stays: the rest holds the host's keys (mkimage removes boot/ and root/).
+    // only disk.img stays, the rest holds the host's keys (mkimage removes boot/ and root/)
     let _ = std::fs::remove_dir_all(work.join("src"));
     if !status.success() {
         return Ok(1);

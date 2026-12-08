@@ -1,5 +1,5 @@
 #!/bin/sh
-# Taildrop through the host's tailscale-client container: `td [dir]` receives, `td files... target` sends.
+# taildrop through the host's tailscale-client container: `td [dir]` receives, `td files... target` sends
 set -eu
 host=${HOSTNAME%%.*}
 

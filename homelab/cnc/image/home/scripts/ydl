@@ -1,6 +1,6 @@
 #!/bin/sh
-# ydl <URL> <Artist> <Title>: a video's audio as an MP3 in Navidrome's library (owned by the
-# rootless user, uid 990, hence sudo).
+# ydl <URL> <Artist> <Title>: a video's audio as an MP3 in navidrome's library (owned by the
+# rootless user, uid 990, hence sudo)
 set -eu
 if [ "$#" -ne 3 ]; then
 	echo "Usage: $0 <URL> <Artist> <Title>"

@@ -1,7 +1,7 @@
-# The tailnet's control server (headscale.{{ shared.base_domain }}, behind Caddy) with its embedded DERP.
-# headplane edits headscale.yaml and dns_records.json in place (until the next apply).
+# the tailnet's control server (headscale.{{ shared.base_domain }}, behind caddy) with its embedded DERP
+# headplane edits headscale.yaml and dns_records.json in place (until the next apply)
 image = "docker.io/headscale/headscale:v0.29@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0"
-# Pinned by hand: a newer headscale may not work with the latest headplane.
+# pinned by hand: a newer headscale may not work with the latest headplane
 check-updates = "digest"
 after = ["pocketid", "caddy"]
 read-only = true

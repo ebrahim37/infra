@@ -1,6 +1,6 @@
 #!/bin/sh
-# https <port> [http-server args]: http-server with Caddy's wildcard certificate (*.ebra.dev), read
-# from the host into a temporary directory removed afterwards.
+# https <port> [http-server args]: http-server with caddy's wildcard certificate (*.ebra.dev), read
+# from the host into a temporary directory removed afterwards
 set -eu
 port=$1
 shift

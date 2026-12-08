@@ -1,14 +1,11 @@
-// HTTP requests for registries (update.rs) and alerts (notify.rs) through reqwest, which iroh
-// already brings (no redirects or proxies), and the TLS connections SMTP uses. Servers are checked
-// against the system CA bundle (ca-certificates).
+// HTTP for registries (update.rs) and alerts (notify.rs) through reqwest, which iroh already brings
+// (no redirects or proxies), and TLS for SMTP, both checked against the system CA bundle
 use crate::Result;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// A TLS connection to `host`, for SMTP.
 pub fn connect(host: &str, port: u16) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
-    // The first of the host's addresses that answers.
     let mut last = None;
     let tcp = (host, port).to_socket_addrs()?.find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(15)).map_err(|e| last = Some(e)).ok());
     let tcp = tcp.ok_or_else(|| last.map_or("no address".to_string(), |e| e.to_string()))?;
@@ -17,7 +14,6 @@ pub fn connect(host: &str, port: u16) -> Result<rustls::StreamOwned<rustls::Clie
     Ok(rustls::StreamOwned::new(conn, tcp))
 }
 
-/// The TLS settings, made once per process (the CA bundle is read once).
 fn config() -> Result<Arc<rustls::ClientConfig>> {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     if let Some(c) = CONFIG.get() {
@@ -34,17 +30,17 @@ fn config() -> Result<Arc<rustls::ClientConfig>> {
     Ok(CONFIG.get_or_init(|| config.into()).clone())
 }
 
-/// Status, headers (lowercase names) and body.
+/// status, headers (lowercase names) and body
 pub type Response = (u16, Vec<(String, String)>, String);
 
-/// The largest response taken (registry manifests and tag lists are far smaller).
+/// registry manifests and tag lists are far smaller
 const MAX_RESPONSE: usize = 16 << 20;
 
 pub fn header<'a>(r: &'a Response, name: &str) -> Option<&'a str> {
     r.1.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-/// The host and port of `host[:port]` (an IPv6 address in brackets), `default` without a port.
+/// `host[:port]`, an IPv6 host in brackets
 pub fn host_port(authority: &str, default: u16) -> Result<(&str, u16)> {
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) if !p.contains(']') => (h, p.parse().map_err(|_| format!("{authority}: bad port"))?),
@@ -53,7 +49,7 @@ pub fn host_port(authority: &str, default: u16) -> Result<(&str, u16)> {
     Ok((host.trim_start_matches('[').trim_end_matches(']'), port))
 }
 
-/// reqwest's error with its causes ("error sending request" alone says little).
+/// with causes, "error sending request" alone says little
 fn error(e: reqwest::Error) -> crate::Error {
     let mut msg = e.to_string();
     let mut cause = std::error::Error::source(&e);

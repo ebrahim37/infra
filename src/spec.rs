@@ -1,13 +1,13 @@
-// Declarations: the raw sources a client uploads, and their rendering into containers, which the
-// host does at every apply and boot with values from its encrypted secrets.toml (see secrets.rs).
+// declarations: the raw sources a client uploads, and their rendering into containers, which the
+// host does at every apply and boot with values from its encrypted secrets.toml (see secrets.rs)
 use crate::host::{FILES, SECRETS, VOLUMES};
 use crate::{ui, At, Result, STATE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One declaration as found in the repo: its table (includes merged in, see client::with_includes)
-/// and the `./` files it uses (the executable ones also in `exec`).
+/// its table (includes merged in, see client::with_includes) and the `./` files it uses (the
+/// executable ones also in `exec`)
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Source {
     pub name: String,
@@ -22,12 +22,11 @@ pub struct Source {
 pub struct Manifest {
     pub host: String,
     pub sources: Vec<Source>,
-    /// host.toml's `[notify]`, not rendered yet.
+    /// host.toml's `[notify]`, not rendered yet
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<Notify>,
 }
 
-/// What a host should run: its rendered containers and where its alerts go.
 #[derive(Serialize, Deserialize, Default)]
 pub struct Desired {
     pub containers: Vec<Container>,
@@ -59,12 +58,12 @@ pub struct Container {
     pub login: Vec<String>,
     pub health: bool,
     pub file_owner: Option<u32>,
-    // New fields are left out while unset: the serialized container is its revision.
+    // new fields are left out while unset, the serialized container is its revision
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub build_args: Vec<String>,
 }
 
-/// host.toml's `[notify]` table (see notify.rs): ntfy, email or both.
+/// host.toml's `[notify]`: ntfy, email or both
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Notify {
@@ -79,7 +78,7 @@ pub struct Email {
     pub smtp: String,
     pub user: String,
     pub password: String,
-    /// May be "Name <address>".
+    /// may be "Name <address>"
     pub from: String,
     pub to: String,
 }
@@ -92,19 +91,18 @@ pub fn strings(v: &toml::Value, key: &str) -> Result<Vec<String>> {
     }
 }
 
-/// `dst[:options]` with `ro` instead of any `rw`.
+/// `dst[:options]` with `ro` instead of any `rw`
 fn read_only(rest: &str) -> String {
     let (dst, opts) = rest.split_once(':').unwrap_or((rest, ""));
     let opts: Vec<&str> = opts.split(',').filter(|o| !["", "ro", "rw"].contains(o)).chain(["ro"]).collect();
     format!("{dst}:{}", opts.join(","))
 }
 
-/// A relative path with no `..` or empty components.
+/// a relative path with no `..` or empty components
 pub fn clean(rel: &str) -> bool {
     !rel.split('/').any(|p| p == ".." || p.is_empty())
 }
 
-/// Relative paths a `./src:dst` volume may use.
 pub fn relative(spec: &str) -> Result<Option<&str>> {
     let Some(rel) = spec.split(':').next().unwrap_or("").strip_prefix("./") else { return Ok(None) };
     if !clean(rel) {
@@ -113,15 +111,13 @@ pub fn relative(spec: &str) -> Result<Option<&str>> {
     Ok(Some(rel))
 }
 
-/// Where the host writes container `name`'s rendered file `path`: tmpfs, a root-only part of it
-/// for secrets.
+/// tmpfs, a root-only part of it for secrets
 pub fn host_path(secret: bool, name: &str, path: &str) -> String {
     format!("{}/{name}/{path}", if secret { SECRETS } else { FILES })
 }
 
-/// Adds a file for the host to write. The same file twice (one `./` path in two volumes) is
-/// written once; two different files in one place, or a file where another has a directory, are
-/// refused.
+/// the same file twice (one `./` path in two volumes) is written once, two different files in one
+/// place, or a file where another has a directory, are refused
 fn add_file(c: &mut Container, f: File) -> Result<()> {
     let under = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
     for g in c.files.iter().filter(|g| g.secret == f.secret) {
@@ -136,9 +132,9 @@ fn add_file(c: &mut Container, f: File) -> Result<()> {
     Ok(())
 }
 
-/// For a `./rel` spec (volume or env file): adds the uploaded file, or every file under the
-/// directory, rendered, to `c`'s files; all of it is secret if any of it uses an encrypted value.
-/// Returns its host path, whether it is secret and whether it is a directory; None for other specs.
+/// for a `./rel` spec (volume or env file): adds the file, or every file under the directory,
+/// rendered, all of it is secret if any of it uses an encrypted value
+/// returns its host path, whether it is secret and whether it is a directory
 fn repo_files(c: &mut Container, src: &Source, spec: &str, vars: &Value) -> Result<Option<(String, bool, bool)>> {
     let Some(rel) = relative(spec)? else { return Ok(None) };
     let (mut out, mut secret) = (vec![], false);
@@ -161,8 +157,7 @@ fn valid_name(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-/// The values of secrets.toml `text`; `host` aliases this host's section, with `host.hostname`, the
-/// host's name (its folder's).
+/// `host` aliases this host's section, with `host.hostname` the host's name (its folder's)
 fn table(text: &str, host: &str) -> Result<Value> {
     let mut vars = serde_json::to_value(text.parse::<toml::Table>()?)?;
     vars["host"] = vars.get(host).cloned().unwrap_or_default();
@@ -170,7 +165,6 @@ fn table(text: &str, host: &str) -> Result<Value> {
     Ok(vars)
 }
 
-/// Decrypts secrets.toml with the host's secrets key.
 fn vars(secrets: &str, host: &str) -> Result<Value> {
     let key = std::fs::read_to_string(format!("{STATE}/secrets-key")).at(format!("{STATE}/secrets-key (it comes with sync, regenerate and rotate)"))?;
     let text = std::fs::read_to_string(secrets)?;
@@ -178,15 +172,14 @@ fn vars(secrets: &str, host: &str) -> Result<Value> {
     table(&crate::secrets::decrypt(&text, key.trim())?, host)
 }
 
-/// Whether `{{ inner }}` names a secrets.toml value (section.key, any case), not other template
-/// text such as Go's `{{ .Field }}`.
+/// section.key (any case), not other template text such as go's `{{ .Field }}`
 fn is_var(inner: &str) -> bool {
     inner.contains('.') && !inner.starts_with('.') && inner.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
 }
 
-/// The value of `section.key`, from [shared] or the host's own section; `x` refers to the encrypted
-/// `enc_x` (unless there is a plain `x`), and using one marks the result as secret. An unknown
-/// section or key is an error.
+/// from [shared] or the host's own section
+/// `x` refers to the encrypted `enc_x` (unless there is a plain `x`), and using one marks the
+/// result as secret
 fn lookup(inner: &str, vars: &Value, secret: &mut bool) -> Result<String> {
     if ![Some("shared"), Some("host"), vars["host"]["hostname"].as_str()].contains(&inner.split('.').next()) {
         return Err(format!("{inner}: a host may use only [shared]'s values and its own section's").into());
@@ -206,8 +199,7 @@ fn lookup(inner: &str, vars: &Value, secret: &mut bool) -> Result<String> {
     }
 }
 
-/// Replaces `{{ section.key }}` with values from secrets.toml (see lookup). Other `{{ ... }}` text
-/// is left alone.
+/// other `{{ ... }}` text is left alone
 fn render(text: &str, vars: &Value, secret: &mut bool) -> Result<String> {
     let mut out = String::new();
     let mut rest = text;
@@ -226,15 +218,13 @@ fn render(text: &str, vars: &Value, secret: &mut bool) -> Result<String> {
     Ok(out)
 }
 
-/// Converts one declaration into a Container, and whether its flags hold secret values. Keys
-/// infra does not know are podman flags.
+/// and whether its flags hold secret values, keys infra does not know are podman flags
 fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
     let name = src.name.as_str();
-    // Names and paths become host paths written as root (see host::write_files).
+    // names and paths become host paths written as root (see host::write_files)
     if !valid_name(name) || !src.files.keys().all(|p| clean(p)) {
         return Err(format!("{name}: bad container name or file path").into());
     }
-    // Rootless unless `rootless = false`.
     let mut c = Container { name: name.into(), build: src.build.clone(), rootless: true, ..Default::default() };
     let (mut secret, mut env_secret) = (false, false);
     let mut r = |s: &str| render(s, vars, &mut secret);
@@ -248,7 +238,7 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
                     c.build_args.push(format!("{arg}={}", image.as_str().ok_or("from: expected image references")?));
                 }
             }
-            // The build's extra packages, as one build argument for its Containerfile.
+            // one build argument for its Containerfile
             "packages" => c.build_args.push(format!("PACKAGES={}", list()?.join(" "))),
             "check-updates" => _ = value.as_bool().map(|_| "").or(value.as_str().filter(|s| *s == "digest")).ok_or("check-updates: expected true, false or \"digest\"")?,
             "rootless" => c.rootless = value.as_bool().ok_or("rootless: expected a bool")?,
@@ -265,7 +255,7 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
                 for spec in strings(value, key)? {
                     let (var, dst) = spec.split_once(':').filter(|(v, _)| is_var(v)).ok_or(format!("secret '{spec}': expected section.name:/container/path"))?;
                     let data = lookup(var, vars, &mut false)?;
-                    // Named by its whole container path: two secrets may share a file name.
+                    // named by its whole container path, two secrets may share a file name
                     let path = dst.strip_prefix('/').filter(|p| clean(p)).ok_or(format!("secret '{spec}': expected an absolute path"))?;
                     c.args.push(format!("--volume={}:{dst}:ro", host_path(true, name, path)));
                     add_file(&mut c, File { path: path.into(), data, secret: true, exec: false })?;
@@ -274,10 +264,10 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             "volume" => {
                 for spec in list()? {
                     let (src_path, mut rest) = spec.split_once(':').map(|(s, r)| (s, r.to_string())).ok_or(format!("volume '{spec}': expected src:dst"))?;
-                    // Repo files: rendered and written to tmpfs on every apply and boot.
+                    // repo files are rendered and written to tmpfs on every apply and boot
                     let source = if let Some((path, _, dir)) = repo_files(&mut c, src, &spec, vars)? {
-                        // A writable directory would let the container put symlinks where the host
-                        // writes these files as root. (A bind-mounted file cannot be replaced.)
+                        // a writable directory would let the container put symlinks where the host
+                        // writes these files as root (a bind-mounted file cannot be replaced)
                         if dir {
                             rest = read_only(&rest);
                         }
@@ -293,8 +283,8 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
                     c.args.push(format!("--volume={source}:{rest}"));
                 }
             }
-            // A `./` env file is rendered like a volume's file. Its values end up in podman's
-            // container metadata, as with `env`.
+            // a `./` env file is rendered like a volume's file, its values end up in podman's
+            // container metadata, as with `env`
             "env-file" => {
                 for spec in list()? {
                     let source = match repo_files(&mut c, src, &spec, vars)? {
@@ -328,16 +318,14 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
     Ok((c, secret || env_secret))
 }
 
-/// Renders every declaration; errors name the declaration they come from.
+/// errors name the declaration they come from
 fn containers(m: &Manifest, vars: &Value) -> Result<Vec<(Container, bool)>> {
     let rendered: Vec<_> = m.sources.iter().map(|s| container(s, vars).at(&s.name)).collect::<Result<_>>()?;
     validate(&rendered.iter().map(|r| r.0.clone()).collect::<Vec<_>>())?;
     Ok(rendered)
 }
 
-/// host.toml's `[notify]`, rendered.
 fn notify(m: &Manifest, vars: &Value) -> Result<Option<Notify>> {
-    // Renders every string in it.
     fn walk(v: &mut Value, path: &str, vars: &Value) -> Result<()> {
         match v {
             Value::String(s) => *s = render(s, vars, &mut false).at(path)?,
@@ -356,15 +344,14 @@ fn notify(m: &Manifest, vars: &Value) -> Result<Option<Notify>> {
     Ok(Some(n))
 }
 
-/// Host side: renders the declarations with the decrypted values of the secrets.toml at `secrets`.
+/// host side, with decrypted values
 pub fn render_all(m: &Manifest, secrets: &str) -> Result<Desired> {
     let vars = vars(secrets, &m.host)?;
     Ok(Desired { containers: containers(m, &vars)?.into_iter().map(|r| r.0).collect(), notify: notify(m, &vars)? })
 }
 
-/// Client side, before anything is uploaded: renders the declarations with the still encrypted
-/// values of the host's portion of secrets.toml (`text`), which catches what the host would
-/// refuse, such as undefined variables, without decrypting anything.
+/// client side, before anything is uploaded: renders with the still encrypted values, which catches
+/// what the host would refuse, such as undefined variables, without decrypting anything
 pub fn check(m: &Manifest, text: &str) -> Result<()> {
     let vars = table(text, &m.host)?;
     notify(m, &vars)?;
@@ -376,7 +363,7 @@ pub fn check(m: &Manifest, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Checks names, dependencies and cycles; returns containers in start order.
+/// checks names, dependencies and cycles, returns containers in start order
 pub fn validate(containers: &[Container]) -> Result<Vec<&Container>> {
     let by_name: BTreeMap<&str, &Container> = containers.iter().map(|c| (c.name.as_str(), c)).collect();
     if by_name.len() != containers.len() {

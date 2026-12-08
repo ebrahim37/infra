@@ -1,17 +1,19 @@
-# Joins the Headscale tailnet on vps1. Host networking makes tailscale0 available to the
-# host and every container.
+# joins the headscale tailnet on vps1
+# host networking makes tailscale0 available to the host and every container
 image = "docker.io/tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
 rootless = false
 network = "host"
 device = ["/dev/net/tun"]
 cap-add = ["NET_ADMIN", "NET_RAW"]
 volume = ["tailscale-client-data:/var/lib/tailscale"]
-# Healthy once tailscale0 has its tailnet address: declarations that listen on it (`after` this one)
-# wait for that. It needs the control server (headscale on vps1), so vps1's copy starts after it.
+# healthy once tailscale0 has its tailnet address: declarations that listen on it (`after` this one)
+# wait for that
+# it needs the control server (headscale on vps1), so vps1's copy starts after it
 health-cmd = "ip -4 addr show dev tailscale0 | grep -q inet"
 health-start-period = "2m"
-# Exit nodes and subnet routers forward UDP faster with these offloads on the outgoing NIC
-# (Tailscale's Linux performance guide); ethtool comes from shared/hosts.toml. Not fatal.
+# exit nodes and subnet routers forward UDP faster with these offloads on the outgoing NIC
+# (tailscale's linux performance guide)
+# ethtool comes from shared/hosts.toml, not fatal
 pre = [["sh", "-c", '''
     dev=$(ip route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
     ethtool -K "$dev" rx-udp-gro-forwarding on rx-gro-list off || echo "tailscale-client: UDP GRO forwarding not set on $dev" >&2
@@ -24,7 +26,7 @@ env = [
     "TS_AUTH_ONCE=true",
     "TS_HOSTNAME={{ host.hostname }}",
     "TS_DEBUG_FIREWALL_MODE=nftables",
-    # WireGuard's UDP port, per host (0: any free one).
+    # wireguard's UDP port, per host (0: any free one)
     "TS_TAILSCALED_EXTRA_ARGS=--port={{ host.tailscale_port }}",
     "TS_ROUTES={{ host.tailscale_routes }}",
     "TS_EXTRA_ARGS=--login-server=https://headscale.{{ shared.base_domain }} --advertise-exit-node",

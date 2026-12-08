@@ -1,4 +1,4 @@
-# The tailnet's DNS server (ad blocking), on the tailnet address only.
+# the tailnet's DNS server (ad blocking), on the tailnet address only
 image = "docker.io/spx01/blocky:latest@sha256:04a5467be7b950b04e0070a50bf6d5e8b701f60ca58dc5753f514390dc884092"
 after = ["tailscale-client"]
 publish = ["100.64.0.1:53:53", "100.64.0.1:53:53/udp"]  # vps1's tailnet address

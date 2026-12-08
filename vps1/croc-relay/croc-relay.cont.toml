@@ -1,4 +1,4 @@
-# The croc relay every cnc's croc script uses.
+# the croc relay every cnc's croc script uses
 image = "docker.io/schollz/croc:latest@sha256:9f168f4b7187ce23eec953531964a22a44c2999c73ee3f02bc0561da44ce3979"
 publish = ["53889-53890:53889-53890"]
 env = ["CROC_PORTS=53889,53890", "CROC_PASS={{ shared.croc_password }}"]

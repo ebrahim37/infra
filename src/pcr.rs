@@ -1,28 +1,29 @@
 // infra.key=tpm: predicts the PCRs a staged root boots with, so `boot stage` can seal the LUKS key
-// to them before that root ever runs (see the README's `tpm`). At boot, `calibrate` replays this
-// boot's TPM event log, checks it against the TPM's PCRs and finds the events that measured
-// systemd-boot and the kernel (4: Authenticode hashes, by the firmware), the initramfs and the
-// command line (9: the kernel's EFI stub; 12: systemd-boot). Everything else stays as it was
-// measured (firmware, its settings, Secure Boot state). `predict` replays it with another root's
-// files in their place. A log it does not understand gives no prediction, never a wrong one that
-// looks right: that root's first boot then waits for `unlock`, as without one.
+// to them before that root ever runs (see the README's `tpm`)
+// at boot, `calibrate` replays this boot's TPM event log, checks it against the TPM's PCRs and
+// finds the events that measured systemd-boot and the kernel (4: authenticode hashes, by the
+// firmware), the initramfs and the command line (9: the kernel's EFI stub, 12: systemd-boot),
+// everything else stays as it was measured (firmware, its settings, secure boot state)
+// `predict` replays it with another root's files in their place
+// a log it does not understand gives no prediction, never a wrong one that looks right: that
+// root's first boot then waits for `unlock`, as without one
 use crate::Result;
 
-/// The sealing policy's PCRs, in order (boot's PCRS).
+/// the sealing policy's, in order (boot's PCRS)
 const PCRS: [u32; 5] = [0, 4, 7, 9, 12];
 const LOG: &str = "/sys/kernel/security/tpm0/binary_bios_measurements";
 const EV_NO_ACTION: u32 = 3;
 const SHA256: u16 = 0x000b;
 
-/// What an event measured: one of the boot files (with how its bytes were hashed), or a constant.
+/// one of the boot files (with how its bytes were hashed), or a constant
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
     Efi,
     Kernel,
     Initrd,
-    /// The initramfs padded to 4 bytes, as systemd-boot hands it over.
+    /// padded to 4 bytes, as systemd-boot hands it over
     Initrd4,
-    /// The command line: UTF-16 or UTF-8, with or without its terminating NUL.
+    /// UTF-16 or UTF-8, with or without its terminating NUL
     Cmdline(bool, bool),
 }
 
@@ -45,7 +46,7 @@ struct Files {
 }
 
 impl Files {
-    /// <efi> <kernel> <initrd>, booted with `cmdline`.
+    /// <efi> <kernel> <initrd>
     fn read(args: &[String], cmdline: String) -> Result<Files> {
         let [efi, kernel, initrd] = args else { return Err("expected <efi> <kernel> <initrd>".into()) };
         let read = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
@@ -74,8 +75,8 @@ fn extend(pcr: &mut [u8; 32], digest: &[u8; 32]) {
     *pcr = crate::net::sha256(&[pcr, digest]);
 }
 
-/// The PE image hash firmware measures (Authenticode): the headers without the checksum and the
-/// certificate table entry, the sections in file order, then what follows them but the signatures.
+/// the headers without the checksum and the certificate table entry, the sections in file order,
+/// then what follows them but the signatures
 fn authenticode(pe: &[u8]) -> Result<[u8; 32]> {
     let at = |o: usize, n: usize| pe.get(o..o + n).ok_or("not a PE image");
     let u16_at = |o| Ok::<_, &str>(u16::from_le_bytes(at(o, 2)?.try_into().unwrap()) as usize);
@@ -111,8 +112,8 @@ fn authenticode(pe: &[u8]) -> Result<[u8; 32]> {
     Ok(c.finish().as_ref().try_into().unwrap())
 }
 
-/// The events of the policy's PCRs in a TCG2 (crypto agile) event log: (PCR, SHA-256 digest), and
-/// PCR 0's start value (the firmware's startup locality).
+/// (PCR, SHA-256 digest) of a TCG2 (crypto agile) event log, and PCR 0's start value (the
+/// firmware's startup locality)
 fn events(mut log: &[u8]) -> Result<(u8, Vec<(u32, [u8; 32])>)> {
     fn take<'a>(log: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
         let (s, rest) = log.split_at_checked(n).ok_or("the TPM event log is cut short")?;
@@ -120,7 +121,7 @@ fn events(mut log: &[u8]) -> Result<(u8, Vec<(u32, [u8; 32])>)> {
         Ok(s)
     }
     let u32_of = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
-    // The first event (SHA-1 format) holds the Spec ID event: the banks and their digest sizes.
+    // the first event (SHA-1 format) holds the Spec ID event: the banks and their digest sizes
     take(&mut log, 28)?;
     let size = u32_of(take(&mut log, 4)?) as usize;
     let spec = take(&mut log, size)?;
@@ -157,7 +158,6 @@ fn events(mut log: &[u8]) -> Result<(u8, Vec<(u32, [u8; 32])>)> {
     Ok((locality, out))
 }
 
-/// The PCRs of PCRS after `events`, PCR 0 starting from `locality`.
 fn replay(locality: u8, events: &[(u32, [u8; 32])]) -> Vec<[u8; 32]> {
     let mut pcrs = vec![[0; 32]; PCRS.len()];
     pcrs[0][31] = locality;
@@ -168,11 +168,12 @@ fn replay(locality: u8, events: &[(u32, [u8; 32])]) -> Vec<[u8; 32]> {
 }
 
 /// `infra local pcrs calibrate <pcr values> <efi> <kernel> <initrd> <options> <root>` (this boot's
-/// files and boot entry options; the values as `tpm2 pcrread -o` writes them) prints the template
-/// `predict` takes; `infra local pcrs predict <template> <efi> <kernel> <initrd> <options> <root>`
-/// writes the PCR values that boot will have to stdout, as `tpm2 createpolicy -f` takes them.
+/// files and boot entry options, with the values as `tpm2 pcrread -o` writes them) prints the
+/// template `predict` takes
+/// `infra local pcrs predict <template> <efi> <kernel> <initrd> <options> <root>` prints the PCR
+/// values that boot will have, as `tpm2 createpolicy -f` takes them
 /// systemd-boot puts more before an entry's options (initrd=\r<root>\initramfs): the template
-/// keeps that, with the root's id left out, from this boot's /proc/cmdline.
+/// keeps that, with the root's id left out, from this boot's /proc/cmdline
 pub fn main(args: &[String]) -> Result<()> {
     let dir = |root: &str| format!("\\r{root}\\");
     match args.first().map(String::as_str) {
@@ -180,7 +181,7 @@ pub fn main(args: &[String]) -> Result<()> {
             let (locality, events) = events(&std::fs::read(LOG).map_err(|e| format!("{LOG}: {e}"))?)?;
             let current = std::fs::read(&args[1])?;
             let want = replay(locality, &events);
-            // init extends PCR 9 once after unlocking (tpm_done); the event log does not show that.
+            // init extends PCR 9 once after unlocking (tpm_done), the event log does not show that
             let mut done = want[3];
             extend(&mut done, &[0; 32]);
             if current.len() != 32 * PCRS.len() || !(0..PCRS.len()).all(|i| current[32 * i..32 * i + 32] == want[i] || (i == 3 && current[96..128] == done)) {
@@ -195,8 +196,8 @@ pub fn main(args: &[String]) -> Result<()> {
                 let what = known.iter().find(|k| k.0 == *d).map_or_else(|| crate::net::hex(d), |k| k.1.to_string());
                 out += &format!("{pcr} {what}\n");
             }
-            // Each file must have been found: one measured in a way not known here would be taken
-            // for a constant, and the prediction would be wrong.
+            // one measured in a way not known here would be taken for a constant, and the
+            // prediction would be wrong
             for need in ["efi", "kernel", "initrd", "cmdline"] {
                 if !out.lines().any(|l| l.split_once(' ').is_some_and(|(_, w)| w.starts_with(need))) {
                     return Err(format!("the TPM event log has no measurement of the {need} known to infra").into());

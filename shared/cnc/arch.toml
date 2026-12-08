@@ -1,4 +1,4 @@
-# What an Arch cnc declaration includes next to cnc.toml: Arch with systemd as init. The
-# declaration names its build directories (shared/cnc/common, shared/cnc/arch and its own image/).
+# what an arch cnc declaration includes next to cnc.toml: arch with systemd as init
+# the declaration names its build directories (shared/cnc/common, shared/cnc/arch and its own image/)
 from = { BASE = "docker.io/library/archlinux:base@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7" }
 systemd = "always"

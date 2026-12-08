@@ -1,7 +1,7 @@
 #!/bin/bash
-# Claude Code hook: publish to ntfy when Claude needs the user's attention.
-# Wired to PermissionRequest, PreToolUse (AskUserQuestion|ExitPlanMode) and
-# Notification (idle_prompt|elicitation_dialog) in ~/.claude/settings.json.
+# claude code hook: publish to ntfy when claude needs the user's attention
+# wired to PermissionRequest, PreToolUse (AskUserQuestion|ExitPlanMode) and
+# Notification (idle_prompt|elicitation_dialog) in ~/.claude/settings.json
 
 ntfy_url="${CLAUDE_NTFY_URL:-http://100.64.0.1:2586/omp}" # ntfy on vps1
 
@@ -14,8 +14,8 @@ dir="${CLAUDE_PROJECT_DIR:-$(printf '%s' "$input" | jq -r '.cwd // empty')}"
 project="${dir##*/}"
 
 case "$event:$tool" in
-  # These two are announced by PreToolUse below, so skip them here to avoid
-  # sending two notifications if they also go through the permission flow.
+  # these two are announced by PreToolUse below, so skip them here to avoid
+  # sending two notifications if they also go through the permission flow
   PermissionRequest:AskUserQuestion | PermissionRequest:ExitPlanMode) exit 0 ;;
   PermissionRequest:*)
     message="Approval required for $tool in $project."

@@ -1,7 +1,7 @@
 #!/bin/sh
 # btop on the host (all its processes, disks and network), with this cnc's btop, libraries and
-# btop.conf (as run-host does). Anything else it writes (log, themes/) goes to a temporary
-# directory, removed afterwards.
+# btop.conf (as run-host does)
+# anything else it writes (log, themes/) goes to a temporary directory, removed afterwards
 set -eu
 exec infra "${HOSTNAME%%.*}" exec -t -- sh -euc '
 	r=/proc/$(podman inspect -f "{{.State.Pid}}" cnc)/root

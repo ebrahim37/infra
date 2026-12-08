@@ -1,4 +1,5 @@
-# Navidrome (LAN :4533). The cnc's ydl and import-mornye add to navidrome-music/library.
+# navidrome (LAN :4533)
+# the cnc's ydl and import-mornye add to navidrome-music/library
 include = "../keep-id.toml"
 image = "docker.io/deluan/navidrome:latest@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4"
 publish = ["4533:4533"]

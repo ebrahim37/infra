@@ -26,7 +26,7 @@ shutdown() {
 	exit "$status"
 }
 
-# Populate every configured mailbox before switching to event-driven updates.
+# populate every configured mailbox before switching to event-driven updates
 sync_all
 
 fallback_sync &

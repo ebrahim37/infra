@@ -1,4 +1,4 @@
-# AIOStreams (aiostreams.aio.{{ shared.base_domain }}, through stremio-proxy).
+# AIOStreams (aiostreams.aio.{{ shared.base_domain }}, through stremio-proxy)
 image = "docker.io/viren070/aiostreams:latest@sha256:1b90bc2fda70f365dff2ce98fc311a24708cca9841efe09aefe309cd4da1fb2c"
 publish = ["3000:3000"]
 env = [

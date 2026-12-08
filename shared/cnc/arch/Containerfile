@@ -1,5 +1,5 @@
-# The cnc on Arch Linux, with systemd as its init (`systemd = "always"` in the declaration). The
-# base image is pinned in the declaration (`from`); the packages are Arch's current ones.
+# the cnc on arch linux, with systemd as its init (`systemd = "always"` in the declaration)
+# the base image is pinned in the declaration (`from`), the packages are arch's current ones
 ARG BASE
 FROM $BASE
 
@@ -30,8 +30,8 @@ RUN pacman -Syu --noconfirm --needed \
 		xorg-xauth \
 	&& pacman -Scc --noconfirm
 
-# Nested rootless podman: subordinate ids after the host's own rootless range (100000:65536).
-# Secrets are mounted into /etc/secrets (only ebrahim and root may enter it; the files are 0600).
+# nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
+# secrets are mounted into /etc/secrets (only ebrahim and root may enter it, and the files are 0600)
 RUN groupadd -g 1000 ebrahim \
 	&& useradd -m -u 1000 -g 1000 -G wheel -s /bin/bash ebrahim \
 	&& setcap cap_setuid=ep /usr/bin/newuidmap \
@@ -40,8 +40,9 @@ RUN groupadd -g 1000 ebrahim \
 	&& echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets
 
-# The sshd host key is a secret of the cnc's declaration (secrets.toml), mounted at
-# /etc/ssh/ssh_host_mldsa44-ed25519_key; sshdgenkeys would only add unused classical ones.
+# the sshd host key is a secret of the cnc's declaration (secrets.toml), mounted at
+# /etc/ssh/ssh_host_mldsa44-ed25519_key
+# sshdgenkeys would only add unused classical ones
 COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
 RUN mkdir -p /etc/containers/containers.conf.d \
 	&& printf '%s\n' '[network]' 'firewall_driver = "nftables"' > /etc/containers/containers.conf.d/10-cnc.conf \
@@ -54,7 +55,8 @@ COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
 COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
 COPY --chown=ebrahim:ebrahim scripts/ /home/ebrahim/scripts/
 
-# yay (AUR) and the global npm tools. UNPINNED: their latest versions.
+# yay (AUR) and the global npm tools
+# UNPINNED: their latest versions
 RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
 	&& chown -R ebrahim:ebrahim /tmp/yay-bin \
 	&& su - ebrahim -c 'cd /tmp/yay-bin && makepkg -i --noconfirm --cleanbuild --clean' \
@@ -62,19 +64,19 @@ RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
 	&& su - ebrahim -c '~/scripts/ya -Yc --noconfirm && ~/scripts/ya -Scc --noconfirm' \
 	&& su - ebrahim -c 'PNPM_HOME=/home/ebrahim/.local/share/pnpm PATH=/home/ebrahim/.local/share/pnpm/bin:/usr/bin pnpm add --global --allow-build=@anthropic-ai/claude-code @openai/codex @anthropic-ai/claude-code http-server'
 
-# The host's own packages (its declaration's `packages`), from the repos or the AUR.
+# the host's own packages (its declaration's `packages`), from the repos or the AUR
 ARG PACKAGES
 RUN [ -z "$PACKAGES" ] || su - ebrahim -c "~/scripts/ya -S --noconfirm --needed $PACKAGES && ~/scripts/ya -Yc --noconfirm && ~/scripts/ya -Scc --noconfirm"
 
-# UNPINNED: omp is the latest GitHub release, with no checksum. This container holds the client
-# key, so whoever controls those releases controls every host.
+# UNPINNED: omp is the latest github release, with no checksum
+# this container holds the client key, so whoever controls those releases controls every host
 RUN curl -fsSL --retry 3 --retry-all-errors \
 		"https://github.com/can1357/oh-my-pi/releases/latest/download/omp-linux-x64" \
 		-o /usr/local/bin/omp \
 	&& chmod 0755 /usr/local/bin/omp \
 	&& /usr/local/bin/omp --version
 
-# The host's infra binary, from a directory mount (a file mount would miss upgrades).
+# the host's infra binary, from a directory mount (a file mount would miss upgrades)
 RUN ln -s /opt/infra/infra /usr/local/bin/infra
 
 STOPSIGNAL SIGRTMIN+3

@@ -3,7 +3,7 @@ server:
   assets-path: /app/assets
 
 theme:
-  # Note: assets are cached by the browser, changes to the CSS file
+  # note: assets are cached by the browser, changes to the CSS file
   # will not be reflected until the browser cache is cleared (Ctrl+F5)
   custom-css-file: /assets/user.css
   background-color: 225 14 15

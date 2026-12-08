@@ -1,8 +1,9 @@
 #!/bin/sh
-# Boot partition glue. Each root <id> gets r<id>/ on the boot partition with its own kernel,
-# initramfs and (Pi) device trees and cmdline.txt. A staged root is tried once: on a Pi by the
-# firmware's tryboot (tryboot.txt), with EFI by systemd-boot's boot counting (its entry
-# loader/entries/r<id>+1.conf, marked bad if it is not committed, so the root before it boots again).
+# boot partition glue: each root <id> gets r<id>/ on the boot partition with its own kernel,
+# initramfs and (pi) device trees and cmdline.txt
+# a staged root is tried once: on a pi by the firmware's tryboot (tryboot.txt), with EFI by
+# systemd-boot's boot counting (its entry loader/entries/r<id>+1.conf, marked bad if it is not
+# committed, so the root before it boots again)
 #   boot stage <root dir> <id> [try]        stage root <id> on this host: as default, or for one tryboot
 #   boot stage <root dir> <id> <dir> <uuid> stage it into <dir>, an image's BOOT with FAT UUID <uuid>
 #   boot commit                             after a successful tryboot, make the running root default
@@ -16,10 +17,9 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mnt=/run/infra/boot
-# infra.key=tpm: the PCRs the LUKS key is sealed to.
+# infra.key=tpm: the PCRs the LUKS key is sealed to
 PCRS=sha256:0,4,7,9,12
 
-# The value of kernel argument $1.
 arg() {
 	for a in $(cat /proc/cmdline); do
 		case $a in "$1="*) echo "${a#*=}"; return ;; esac
@@ -34,20 +34,19 @@ coldplug() {
 	find /sys/devices -name modalias -exec cat {} + 2>/dev/null | sort -u | xargs modprobe -q -b -a 2>/dev/null || true
 }
 
-# BOOT by the FAT UUID in infra.boot=, which another disk labelled BOOT cannot take.
+# by the FAT UUID in infra.boot=, which another disk labelled BOOT cannot take
 mount_boot() {
 	bootdev=$(findfs "UUID=$(arg infra.boot)")
 	mkdir -p "$mnt"
 	mountpoint -q "$mnt" || mount -t vfat "$bootdev" "$mnt"
 }
 
-# Copies file $1 to $2 by rename, so a power cut leaves the old file or the new one.
+# by rename, so a power cut leaves the old file or the new one
 put() {
 	cp "$1" "$2.new"
 	mv "$2.new" "$2"
 }
 
-# The device under the unlocked data volume.
 luks_dev() {
 	cryptsetup status data | sed -n 's/^ *device: *//p'
 }
@@ -56,12 +55,12 @@ stage() {
 	root=$1 id=$2 mode=${3:-}
 	. "$root/etc/infra/host.env"
 	if [ -n "${4:-}" ]; then
-		# An image: its first boot replaces infra.install.
+		# an image: its first boot replaces infra.install
 		out=$mode data="infra.boot=$4 infra.install"
 	else
 		mount_boot
 		out=$mnt
-		# Where the data volume is: the LUKS UUID, or a plain one's filesystem UUID.
+		# the LUKS UUID, or a plain volume's filesystem UUID
 		if [ -e /dev/mapper/data ]; then
 			data=infra.luks=$(cryptsetup luksUUID "$(luks_dev)")
 		else
@@ -74,8 +73,9 @@ stage() {
 	[ "$BOOT" = rpi ] && features="$features infra-rpi"
 	seal=
 	case " $CMDLINE " in *" infra.key=tpm "*) features="$features infra-tpm"; [ -n "${4:-}" ] || seal=1 ;; esac
-	# Only a remote-unlock root has a boot key (see os/build-root). A tpm host's TPM keeps it (sealed
-	# below), so a copy of BOOT cannot pose as its initramfs; an image's holds it (the install key).
+	# only a remote-unlock root has a boot key (see os/build-root)
+	# a tpm host's TPM keeps it (sealed below), so a copy of BOOT cannot pose as its initramfs
+	# an image's initramfs holds it (the install key)
 	if [ -f "$root/etc/infra/boot-identity" ]; then
 		features="$features infra-remote"
 		[ "$seal" = 1 ] || features="$features infra-boot-key"
@@ -91,8 +91,8 @@ stage() {
 	fi
 	if [ "$BOOT" = rpi ]; then
 		echo "$cmdline" > "$dir.new/cmdline.txt"
-		# Firmware files are shared; device trees and overlays live under os_prefix. A Pi 4 loads only
-		# start4.elf and fixup4.dat (bootcode.bin is in its EEPROM).
+		# firmware files are shared, device trees and overlays live under os_prefix
+		# a pi 4 loads only start4.elf and fixup4.dat (bootcode.bin is in its EEPROM)
 		cp "$root"/boot/start4.elf "$root"/boot/fixup4.dat "$out/"
 		cp "$root"/boot/bcm2711-*.dtb "$dir.new/"
 		cp -r "$root"/boot/overlays "$dir.new/"
@@ -106,8 +106,8 @@ stage() {
 		[ "$mode" = try ] && cfg=tryboot.txt
 		put "$dir/config.txt" "$out/$cfg"
 	else
-		# systemd-boot, at the path firmware boots without a boot entry. It boots the entry with the
-		# highest version that is not bad: the staged root once, then the newest committed one.
+		# systemd-boot at the path firmware boots without a boot entry
+		# it boots the highest version that is not bad: the staged root once, then the newest committed one
 		mkdir -p "$out/EFI/BOOT" "$out/loader/entries"
 		put "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$out/EFI/BOOT/BOOTX64.EFI"
 		entry=$out/loader/entries/r$id
@@ -134,7 +134,7 @@ commit() {
 	fi
 	sync
 	echo "infra: root $id is now the default"
-	# The old root was only the trial boot's fallback; the repo rebuilds anything else.
+	# the old root was only the trial boot's fallback, the repo rebuilds anything else
 	for dir in /data/roots/[0-9]*; do
 		old=${dir##*/}
 		[ "$old" = "$id" ] || rm -rf "$dir" "$mnt/r$old" "$mnt/loader/entries/r$old.conf" "$mnt/loader/entries/r$old"+*.conf
@@ -145,9 +145,10 @@ commit() {
 # infra.key=tpm: the PCRs of a root's first boot are predicted, so the LUKS key is sealed before
 # it ever runs and a new root, binary or key unlocks by itself: `boot calibrate` (at every boot)
 # has infra replay this boot's TPM event log and find what in it measured systemd-boot, the kernel,
-# the initramfs and the command line (see src/pcr.rs); seal_luks <root dir> <dir> <cmdline> <id> seals
-# the LUKS key (kept by `infra local rekey`) into <dir>/tpm.* to that log with <dir>'s files in
-# their place. Without a prediction the root's first boot waits for `unlock`, as before.
+# the initramfs and the command line (see src/pcr.rs), seal_luks <root dir> <dir> <cmdline> <id>
+# seals the LUKS key (kept by `infra local rekey`) into <dir>/tpm.* to that log with <dir>'s files
+# in their place
+# without a prediction the root's first boot waits for `unlock`, as before
 calibrate() {
 	case " $(cat /proc/cmdline) " in *" infra.key=tpm "*) ;; *) return 0 ;; esac
 	mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
@@ -161,7 +162,6 @@ calibrate() {
 	return $r
 }
 
-# The command line of root $1's boot entry.
 options() {
 	sed -n 's/^options //p' "$mnt/loader/entries/r$1.conf" "$mnt/loader/entries/r$1"+*.conf 2>/dev/null | head -n 1
 }
@@ -182,8 +182,8 @@ seal_luks() {
 	rm -f $c
 }
 
-# The key the disk opens with by itself: the OTP's, or a file:'s (QEMU tests); none for remote.
-# file: only reads what the initramfs can already see (e.g. qemu fw_cfg): nothing is mounted for it.
+# the OTP's, or a file:'s (QEMU tests), none for remote
+# file: only reads what the initramfs can already see (e.g. qemu fw_cfg), nothing is mounted for it
 own_key() {
 	k=$(arg infra.key)
 	case $k in
@@ -192,16 +192,16 @@ own_key() {
 	esac
 }
 
-# Every keyed disk opens with a key derived from the client key: a remote one only with it, an otp
-# one also with it as its recovery key (`infra <host> recovery-key`). <file> (from install,
-# regenerate and rotate) has lines "key|add|remove <hex>": the current client key's, which must
-# open the disk (an otp disk gets it added), and those of key.next (added) and key.old (removed)
-# during a rotation.
+# every keyed disk opens with a key derived from the client key: a remote one only with it, an otp
+# one also with it as its recovery key (`infra <host> recovery-key`)
+# <file> (from install, regenerate and rotate) has lines "key|add|remove <hex>": the current client
+# key's, which must open the disk (an otp disk gets it added), and those of key.next (added) and
+# key.old (removed) during a rotation
 luks() {
 	dev=$(luks_dev)
 	mkdir -p /run/infra
 	opens() { printf %s "$1" | cryptsetup open --test-passphrase --key-file=- "$dev" 2>/dev/null; }
-	# Adds key $2, with key $1.
+	# adds key $2 with key $1
 	add_key() {
 		(umask 077; printf %s "$2" > /run/infra/luks.new)
 		r=0
@@ -234,12 +234,13 @@ luks() {
 
 # `tpm seal <dir> <name> [<values>]` has the TPM seal stdin into <dir>/<name>.{pub,priv,name}: `tpm`
 # (the LUKS key) to PCRS (their current values, or those in file <values>, as `tpm2 pcrread -o`),
-# `boot` (the boot key) to none; `tpm unseal` prints it (if the PCRs are the same again). It crosses the
-# TPM's bus encrypted, in sessions salted with the TPM's storage key, which a chip posing as the TPM
-# cannot match (its name, <name>.name, is checked). An ECC key: the RSA keys some Infineon TPMs make
-# can be factored (ROCA, CVE-2017-15361). The raw device: the kernel's resource manager (tpmrm0)
-# would end a session when the command that started it exits, so each command's objects are
-# flushed after it.
+# `boot` (the boot key) to none
+# `tpm unseal` prints it (if the PCRs are the same again)
+# it crosses the TPM's bus encrypted, in sessions salted with the TPM's storage key, which a chip
+# posing as the TPM cannot match (its name, <name>.name, is checked)
+# an ECC key: the RSA keys some infineon TPMs make can be factored (ROCA, CVE-2017-15361)
+# the raw device: the kernel's resource manager (tpmrm0) would end a session when the command that
+# started it exits, so each command's objects are flushed after it
 export TPM2TOOLS_TCTI=device:/dev/tpm0
 tpm2_() {
 	tpm2 "$@" && tpm2 flushcontext -t
@@ -248,7 +249,7 @@ tpm() {
 	op=$1 n=$2/$3 pcrs= values=${4:-} t=$(mktemp -d) r=0
 	[ "$3" != tpm ] || pcrs=$PCRS
 	tpm2_ createprimary -Q -C o -G ecc -c $t/primary.ctx && tpm_$op || r=1
-	# A failed command leaves its objects and sessions behind.
+	# a failed command leaves its objects and sessions behind
 	tpm2 flushcontext -t && tpm2 flushcontext -l && tpm2 flushcontext -s || :
 	rm -rf $t
 	return $r
@@ -275,7 +276,7 @@ tpm_session() {
 	tpm2_ startauthsession -Q $1 -c $t/primary.ctx -n $n.name -S $t/session && tpm2_ sessionconfig -Q $2 $t/session
 }
 
-# 64 hex characters, all zeros when nothing was programmed.
+# 64 hex characters, all zeros when nothing was programmed
 otp() {
 	vcmailbox 0x00030081 40 40 0 8 0 0 0 0 0 0 0 0 | sed 's/0x//g' | awk '{for (i = 8; i < 16; i++) printf "%s", $i}'
 }

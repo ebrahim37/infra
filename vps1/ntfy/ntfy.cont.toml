@@ -1,4 +1,4 @@
-# Notifications (infra's alerts, agents in the cncs), on the tailnet address only.
+# notifications (infra's alerts, agents in the cncs), on the tailnet address only
 image = "docker.io/binwiederhier/ntfy:latest@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51"
 after = ["tailscale-client"]
 publish = ["100.64.0.1:2586:80"]  # vps1's tailnet address

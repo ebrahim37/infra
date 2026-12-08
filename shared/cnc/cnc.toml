@@ -1,14 +1,15 @@
-# What every host's cnc declaration includes (`include`, see <host>/cnc/cnc.cont.toml, which adds the
-# image to build and how its init runs). The development/administration container: `infra <host>
-# cnc` logs in, ssh <host> reaches its sshd. /data is its volume (agent state, owned by the user).
-# Its infra keys live in the host's /data/infra/config (root-only, so the rootless user cannot reach
-# them) = ~/.config/infra (client key and host addresses, written by `infra <host> sync`); its sshd
-# host key is a secret.
+# what every host's cnc declaration includes (see <host>/cnc/cnc.cont.toml, which adds the image to
+# build and how its init runs)
+# the development/administration container: `infra <host> cnc` logs in, ssh <host> reaches its sshd
+# /data is its volume (agent state, owned by the user)
+# its infra keys live in the host's /data/infra/config (root-only, so the rootless user cannot reach
+# them) = ~/.config/infra (client key and host addresses, written by `infra <host> sync`)
+# its sshd host key is a secret
 login = ["su", "-", "ebrahim"]
 rootless = false
 network = "host"
-# Nested podman/docker (rootful and rootless). Their storage is outside /data/volumes (and backups),
-# like the old /var/tmp/cnc-* directories.
+# nested podman/docker (rootful and rootless)
+# their storage is outside /data/volumes (and backups), like the old /var/tmp/cnc-* directories
 privileged = true
 cgroupns = "private"
 pre = [["sh", "-c", """

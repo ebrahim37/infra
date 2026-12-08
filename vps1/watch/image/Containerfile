@@ -1,15 +1,16 @@
-# Smartwatch VPS helper (weather, maps, routing, search for the watch companion), built from
+# smartwatch VPS helper (weather, maps, routing, search for the watch companion), built from
 # the esp32-smartwatch repo: https://github.com/ebrahim37/esp32-smartwatch
-# The runtime image also carries the map build tools the helper runs on demand: osmium
-# (clipping Geofabrik extracts), OSRM (routing graphs) and Planetiler (vector tiles).
-# The base images are pinned in the declaration (`from`).
+# the runtime image also carries the map build tools the helper runs on demand: osmium
+# (clipping geofabrik extracts), OSRM (routing graphs) and planetiler (vector tiles)
+# the base images are pinned in the declaration (`from`)
 ARG RUST
 ARG OSRM
 FROM $RUST AS build
 ARG REF=main
-# The repo's ref advertisement (git smart HTTP, not the rate-limited REST API) is fetched on
-# every build; it changes when a branch moves, which invalidates the cached clone below so a
-# rebuild picks up new commits.
+# the repo's ref advertisement (git smart HTTP, not the rate-limited REST API) is fetched on
+# every build
+# it changes when a branch moves, which invalidates the cached clone below so a rebuild picks up
+# new commits
 ADD https://github.com/ebrahim37/esp32-smartwatch.git/info/refs?service=git-upload-pack /tmp/refs
 RUN git clone --depth 1 --branch "${REF}" https://github.com/ebrahim37/esp32-smartwatch.git /src
 WORKDIR /src/server

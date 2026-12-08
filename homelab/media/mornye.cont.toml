@@ -1,10 +1,12 @@
-# Mornye (formerly SpotiFLAC), its web interface on LAN :54839; the cnc's import-mornye moves its
-# downloads to Navidrome. Its entrypoint starts as root to hand the volumes to uid 1000 (which
-# keep-id maps to the host's 990), then drops to it. No web token: LAN only, like before.
+# mornye (formerly spotiflac), its web interface on LAN :54839
+# the cnc's import-mornye moves its downloads to navidrome
+# its entrypoint starts as root to hand the volumes to uid 1000 (which keep-id maps to the host's
+# 990), then drops to it
+# no web token: LAN only, like before
 include = "../keep-id.toml"
 image = "ghcr.io/mornyeapp/mornye-python:latest@sha256:4cb7ce096a0c78f6bdf3a432b8530579ec2e8c0a8f3402bac962429363331130"
 publish = ["54839:8000"]
-# Chromium crashes in podman's default 64 MB /dev/shm.
+# chromium crashes in podman's default 64 MB /dev/shm
 shm-size = "1g"
 env = [
     "MORNYE_REGISTRIES=https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/registry-unified.json",

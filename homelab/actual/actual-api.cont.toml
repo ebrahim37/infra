@@ -1,4 +1,4 @@
-# Actual Budget's HTTP API (LAN :5007).
+# actual budget's HTTP API (LAN :5007)
 image = "docker.io/jhonderson/actual-http-api:latest@sha256:3136e31fe51d998d95ca682c2ed3db7826645759de77b00246b8453bb9bd66e4"
 after = ["actual"]
 publish = ["5007:5007"]

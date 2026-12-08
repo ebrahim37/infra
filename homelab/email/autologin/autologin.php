@@ -1,6 +1,6 @@
 <?php
 
-/** Automatically open the shared mailbox; access control is external to Roundcube. */
+/** opens the shared mailbox, access control is external to roundcube */
 class autologin extends rcube_plugin
 {
     public $task = '';

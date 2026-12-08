@@ -1,5 +1,5 @@
 #!/bin/sh
-# As root (sudo ~/scripts/nvi), with its own cache, data and state directories.
+# as root (sudo ~/scripts/nvi), with its own cache, data and state directories
 [ "$(id -u)" = 0 ] && root=-root
 d=/var/tmp/nvim${root:-}
 mkdir -p "$d-cache" "$d-data" "$d-state"

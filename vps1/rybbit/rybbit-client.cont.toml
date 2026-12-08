@@ -1,4 +1,4 @@
-# Rybbit's web app (heartbeat.{{ shared.base_domain }}).
+# rybbit's web app (heartbeat.{{ shared.base_domain }})
 image = "ghcr.io/rybbit-io/rybbit-client:v2.9.3@sha256:39947e9e4da4248de27f78e2fa691eb86654945dff7b74c1d732b78f13273fb3"
 check-updates = "digest"
 after = ["rybbit-backend"]

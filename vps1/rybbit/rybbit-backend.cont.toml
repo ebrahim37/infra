@@ -1,4 +1,4 @@
-# Rybbit analytics API (heartbeat.{{ shared.base_domain }}/api).
+# rybbit analytics API (heartbeat.{{ shared.base_domain }}/api)
 include = "health.toml"
 image = "ghcr.io/rybbit-io/rybbit-backend:v2.9.3@sha256:2e87bf8be399da2cb5dede1c6edc746abd59472f89e88dc36cc28656875f24a9"
 after = ["rybbit-clickhouse", "rybbit-postgres", "rybbit-redis"]
@@ -14,6 +14,7 @@ env = [
     "REDIS_PORT=56379",
 ]
 # LOCAL PATCH, see WARNING.md: a backport of upstream 63e8198 (rybbit#1221/#1368) built against
-# v2.9.3. Remove or regenerate it when changing the image tag.
+# v2.9.3
+# remove or regenerate it when changing the image tag
 volume = ["./public-overrides/script.js:/app/public/script.js:ro", "./public-overrides/script-full.js:/app/public/script-full.js:ro"]
 health-cmd = "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/api/health"

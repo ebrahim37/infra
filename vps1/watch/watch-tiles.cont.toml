@@ -1,4 +1,4 @@
-# Map tiles for the smartwatch helper: renders its vector tiles to PNG (see tiles-run.sh).
+# map tiles for the smartwatch helper: renders its vector tiles to PNG (see tiles-run.sh)
 include = "sandbox.toml"
 image = "docker.io/maptiler/tileserver-gl:v5.6.0@sha256:3a9ccdb24820b6814c8119bcc8a4376c39867cb0ffe69d62919ef898b90c2427"
 publish = ["127.0.0.1:47914:8080"]

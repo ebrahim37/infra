@@ -1,13 +1,15 @@
-# HP ProDesk 600 G3 (i5-7600K, UEFI) on the home LAN. Its TPM unlocks the data volume (infra.key=tpm,
-# see the README): it unlocks by itself, new roots too; `unlock` only after a firmware update.
+# HP prodesk 600 G3 (i5-7600K, UEFI) on the home LAN
+# its TPM unlocks the data volume (infra.key=tpm, see the README): it unlocks by itself, new roots
+# too, and needs `unlock` only after a firmware update
 include = "../shared/hosts.toml"
 address = ["100.64.0.2:7350"]  # its tailnet address
 arch = "x86_64"
 boot = "efi"
 cmdline = "infra.key=tpm"
-# linux-firmware-i915: the iGPU's firmware, for stremio-server's /dev/dri (the onboard NIC, Intel
-# I219, needs none). tpm2-*: infra.key=tpm's initramfs.
+# linux-firmware-i915: the iGPU's firmware, for stremio-server's /dev/dri (the onboard NIC, intel
+# I219, needs none)
+# tpm2-*: infra.key=tpm's initramfs
 packages = ["linux-lts", "linux-firmware-i915", "systemd-boot", "tpm2-tools", "tpm2-tss-tcti-device"]
 [sysctl]
-# stremio-proxy (rootless) publishes HTTPS (443).
+# stremio-proxy (rootless) publishes HTTPS (443)
 "net.ipv4.ip_unprivileged_port_start" = 443

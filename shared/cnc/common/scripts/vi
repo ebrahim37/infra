@@ -1,5 +1,5 @@
 #!/bin/sh
-# As root (sudo ~/scripts/vi), with its own cache and viminfo.
+# as root (sudo ~/scripts/vi), with its own cache and viminfo
 [ "$(id -u)" = 0 ] && root=-root
 d=/var/tmp/vim${root:-}
 mkdir -p "$d-cache"

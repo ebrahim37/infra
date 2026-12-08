@@ -1,11 +1,10 @@
-# if not running interactively, don't do anything
 [[ $- != *i* ]] && return
 
 export EDITOR=nvi
 export VISUAL=nvi
 
 export PNPM_HOME="$HOME/.local/share/pnpm"
-# Last: ~/scripts/codex wraps this codex.
+# last: ~/scripts/codex wraps this codex
 export PATH="$HOME/scripts:$PATH:$PNPM_HOME/bin"
 
 export PS1='\[\e[31m\][\[\e[33m\]\u\[\e[32m\]@\[\e[34m\]\h \[\e[35m\]\W\[\e[31m\]]\[\e[m\]\$ '

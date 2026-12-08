@@ -1,7 +1,8 @@
 #!/bin/sh
 # run-host <command> [args]: runs this cnc's <command> on the host as root (host processes, devices
 # and mounts) via `infra exec`, with the cnc's own dynamic loader (musl or glibc) and libraries, so nothing gets
-# installed on the host. Its HOME is a temporary directory, removed afterwards.
+# installed on the host
+# its HOME is a temporary directory, removed afterwards
 set -eu
 bin=$(command -v "$1") || { echo "run-host: $1: not found" >&2; exit 127; }
 shift

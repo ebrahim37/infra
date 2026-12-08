@@ -1,5 +1,5 @@
-# Two-way sync of the Gmail and iCloud inboxes into the Maildir: at start, on IMAP IDLE events
-# (goimapnotify) and every 3 minutes.
+# two-way sync of the gmail and icloud inboxes into the maildir: at start, on IMAP IDLE events
+# (goimapnotify) and every 3 minutes
 include = ["email-tools.toml", "../keep-id.toml"]
 cmd = ["/usr/local/bin/mbsync-entrypoint"]
 volume = [

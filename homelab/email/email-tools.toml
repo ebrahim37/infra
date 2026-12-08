@@ -1,5 +1,6 @@
-# What mbsync and postfix (built from image/) include. Each builds the same context, so the image
-# (localhost/<name>) is identical; only the declaration says what runs.
+# what mbsync and postfix (built from image/) include
+# each builds the same context, so the image (localhost/<name>) is identical and only the
+# declaration says what runs
 build = ["image"]
 from = { BASE = "docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf" }
 secret = [

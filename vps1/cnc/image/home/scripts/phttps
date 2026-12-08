@@ -1,5 +1,5 @@
 #!/bin/sh
-# https, listening only on the tailnet address.
+# https, listening only on the tailnet address
 PORT=$1
 shift
 

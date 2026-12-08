@@ -67,7 +67,7 @@ pub mod ui {
     }
 }
 
-/// Errors that say what they are about: `.at(path)` makes "path: error".
+/// `.at(path)` makes "path: error"
 pub trait At<T> {
     fn at(self, what: impl std::fmt::Display) -> Result<T>;
 }
@@ -87,7 +87,6 @@ pub fn die(msg: &str) -> ! {
     std::process::exit(1)
 }
 
-/// Resolves `input` to an exact or unique-prefix match; lists every candidate when ambiguous.
 pub fn resolve<'a>(kind: &str, input: &str, options: &[&'a str]) -> &'a str {
     if let Some(o) = options.iter().find(|o| **o == input) {
         return o;
@@ -144,7 +143,7 @@ fn main() {
             r.unwrap_or_else(|e| die(&e.to_string()))
         }
         _ => {
-            // `infra ... | head` should end quietly, not panic on a closed pipe.
+            // `infra ... | head` should end quietly, not panic on a closed pipe
             unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
             let repo = client::Repo::find();
             let mut hosts = client::known_hosts();

@@ -1,14 +1,14 @@
-# Base host packages for every host; host.toml adds platform packages (kernel, firmware).
+# for every host, host.toml adds platform packages (kernel, firmware)
 alpine-baselayout
 alpine-keys
 alpine-release
 apk-tools
 busybox
-# NTS-authenticated time (busybox ntpd has only unauthenticated NTP).
+# NTS-authenticated time, busybox ntpd has only unauthenticated NTP
 chrony-nts
 ca-certificates
 podman
-# podman takes any OCI runtime (crun or runc); the cnc's run.oci.delegate-cgroup annotation needs crun.
+# podman takes any OCI runtime (crun or runc), the cnc's run.oci.delegate-cgroup annotation needs crun
 crun
 cryptsetup
 e2fsprogs

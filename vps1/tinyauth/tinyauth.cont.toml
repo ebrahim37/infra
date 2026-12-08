@@ -1,4 +1,4 @@
-# Login in front of Caddy's protected sites (forward_auth), through Pocket ID.
+# login in front of caddy's protected sites (forward_auth), through pocket id
 image = "ghcr.io/tinyauthapp/tinyauth:v5-distroless@sha256:aff752a57511f9346109b4d427c132db71dfa480138698e1f42feaf335f7cda9"
 check-updates = "digest"
 after = ["pocketid"]
@@ -27,7 +27,7 @@ env = [
     "TINYAUTH_APPS_CFAPI_CONFIG_DOMAIN=cf-api.{{ shared.base_domain }}",
     "TINYAUTH_APPS_CFAPI_OAUTH_WHITELIST={{ vps1.tinyauth_admin_email }}",
     "TINYAUTH_APPS_CFAPI_USERS_ALLOW={{ vps1.tinyauth_admin_username }}",
-    # No allow lists: every user, guest too.
+    # no allow lists: every user, guest too
     "TINYAUTH_APPS_CONVERTX_CONFIG_DOMAIN=convertx.{{ shared.base_domain }}",
     "TINYAUTH_APPS_GLANCE_CONFIG_DOMAIN=glance.{{ shared.base_domain }}",
     "TINYAUTH_APPS_GLANCE_OAUTH_WHITELIST={{ vps1.tinyauth_admin_email }}",

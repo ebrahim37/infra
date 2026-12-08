@@ -65,12 +65,12 @@ require('blink.cmp').setup({
 	-- 'super-tab' for mappings similar to vscode (tab to accept)
 	-- 'enter' for enter to accept
 	-- 'none' for no mappings
-	-- All presets have the following mappings:
-	-- C-space: Open menu or open docs if already open
-	-- C-n/C-p or Up/Down: Select next/previous item
-	-- C-e: Hide menu
-	-- C-k: Toggle signature help (if signature.enabled = true)
-	-- See :h blink-cmp-config-keymap for defining your own keymap
+	-- all presets have the following mappings:
+	-- C-space: open menu or open docs if already open
+	-- C-n/C-p or Up/Down: select next/previous item
+	-- C-e: hide menu
+	-- C-k: toggle signature help (if signature.enabled = true)
+	-- see :h blink-cmp-config-keymap for defining your own keymap
 	keymap = { preset = 'default' },
 	appearance = {
 		nerd_font_variant = 'normal'

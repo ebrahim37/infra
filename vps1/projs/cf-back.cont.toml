@@ -1,4 +1,4 @@
-# CF backend: runs the cnc's ~/projs (cnc-data/projs/cf/back).
+# CF backend: runs the cnc's ~/projs (cnc-data/projs/cf/back)
 include = "bun.toml"
 publish = ["127.0.0.1:20177:20177"]
 interactive = true

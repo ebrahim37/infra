@@ -1,4 +1,4 @@
-# The base image is pinned in the declaration (`from`).
+# the base image is pinned in the declaration (`from`)
 ARG BASE
 FROM $BASE
 
@@ -39,8 +39,8 @@ RUN apk add --no-cache \
 		vim \
 		xauth
 
-# UNPINNED: omp is the latest GitHub release, with no checksum. This container holds the client
-# key, so whoever controls those releases controls every host.
+# UNPINNED: omp is the latest github release, with no checksum
+# this container holds the client key, so whoever controls those releases controls every host
 RUN case "$(uname -m)" in \
 		x86_64) omp_arch=x64 ;; \
 		aarch64) omp_arch=arm64 ;; \
@@ -52,9 +52,9 @@ RUN case "$(uname -m)" in \
 	&& chmod 0755 /usr/local/bin/omp \
 	&& /usr/local/bin/omp --version
 
-# Nested rootless podman: subordinate ids after the host's own rootless range (100000:65536).
-# Secrets are mounted into /etc/secrets (only ebrahim and root may enter it; the files are 0600),
-# not /run/secrets: openrc-init mounts a fresh /run over podman's mounts.
+# nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
+# secrets are mounted into /etc/secrets (only ebrahim and root may enter it, and the files are 0600),
+# not /run/secrets: openrc-init mounts a fresh /run over podman's mounts
 RUN addgroup -g 1000 ebrahim \
 	&& adduser -D -u 1000 -G ebrahim -s /bin/bash ebrahim \
 	&& addgroup ebrahim wheel \
@@ -65,8 +65,9 @@ RUN addgroup -g 1000 ebrahim \
 	&& echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets
 
-# The sshd host key is a secret of the cnc's declaration (secrets.toml), mounted at
-# /etc/ssh/ssh_host_mldsa44-ed25519_key; sshd's service would make one only if it were missing.
+# the sshd host key is a secret of the cnc's declaration (secrets.toml), mounted at
+# /etc/ssh/ssh_host_mldsa44-ed25519_key
+# sshd's service would make one only if it were missing
 COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
 RUN printf '%s\n' 'SSHD_BINARY=/usr/sbin/sshd.pam' 'key_types_to_generate="mldsa44-ed25519"' > /etc/conf.d/sshd \
 	&& mkdir -p /etc/containers/containers.conf.d \
@@ -80,14 +81,14 @@ COPY vimrc /etc/vim/vimrc
 COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
 COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
 COPY --chown=ebrahim:ebrahim scripts/ /home/ebrahim/scripts/
-# UNPINNED: the latest npm versions of codex and http-server (and their dependencies).
+# UNPINNED: the latest npm versions of codex and http-server (and their dependencies)
 RUN su - ebrahim -c 'PNPM_HOME=/home/ebrahim/.local/share/pnpm PATH=/home/ebrahim/.local/share/pnpm/bin:/usr/local/bin:/usr/bin:/bin pnpm add --global @openai/codex http-server'
 
-# The host's own packages (its declaration's `packages`).
+# the host's own packages (its declaration's `packages`)
 ARG PACKAGES
 RUN [ -z "$PACKAGES" ] || apk add --no-cache $PACKAGES
 
-# The host's infra binary, from a directory mount (a file mount would miss upgrades).
+# the host's infra binary, from a directory mount (a file mount would miss upgrades)
 RUN ln -s /opt/infra/infra /usr/local/bin/infra
 
 STOPSIGNAL SIGTERM

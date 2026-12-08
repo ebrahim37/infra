@@ -1,7 +1,8 @@
 #!/bin/sh
-# Opens the data volume (/run/unlock/dev, from init) as /dev/mapper/data with the LUKS key on stdin,
-# formatting it first on an install's first boot (/run/unlock/format). init runs it with the disk's
-# own key; for infra.key=remote (and tpm), `infra <host> unlock` runs it in the initramfs and gets its answer.
+# opens the data volume (/run/unlock/dev, from init) as /dev/mapper/data with the LUKS key on stdin,
+# formatting it first on an install's first boot (/run/unlock/format)
+# init runs it with the disk's own key
+# for infra.key=remote (and tpm), `infra <host> unlock` runs it in the initramfs and gets its answer
 set -eu
 dev=$(cat /run/unlock/dev)
 k=$(cat)
@@ -13,5 +14,5 @@ if [ -e /run/unlock/format ]; then
 fi
 printf %s "$k" | cryptsetup open --key-file=- "$dev" data
 echo "infra: unlocked $dev"
-# infra.key=tpm: init has the TPM seal the key that worked.
+# infra.key=tpm: init has the TPM seal the key that worked
 [ ! -e /run/unlock/seal ] || (umask 077; printf %s "$k" > /run/unlock/key)
