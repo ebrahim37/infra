@@ -9,7 +9,7 @@ upstreams:
 
 customDNS:
   mapping:
-    aio.ebra.dev: 100.64.0.2
+    aio.ebra.dev: 100.64.0.2 # homelab
 
 blocking:
   denylists:

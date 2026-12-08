@@ -11,7 +11,9 @@ src/                   the Rust crate (client, host daemon, protocol) and its bu
 os/                    host root: package list, rootfs overlay, initramfs init, image builder
 <host>/host.toml       address, listen_port, arch, boot, cmdline, packages,
                        ip ("addr/prefix [gateway]", static IPv4 replaces DHCP), dns,
-                       sysctl (table, as the root's /etc/sysctl.d/90-host.conf)
+                       sysctl (table, as the root's /etc/sysctl.d/90-host.conf),
+                       notify (where alerts go), include (shared pieces such as
+                       shared/hosts.toml, like declarations')
 <host>/<stack>/<name>.cont.toml   container declarations (symlink shared stacks from shared/);
                        other .toml files there are pieces declarations include
 shared/                shared stacks, cnc image parts and files declarations include
@@ -56,14 +58,14 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
 
 ### Unlock key (`infra.key=` in cmdline)
 
-| | `otp` | `remote` | `file:<path>` | (none) |
-|---|---|---|---|---|
-| For | Raspberry Pi | no TPM (VPS), or a Pi that must not unlock itself | QEMU tests | data that needs no encryption |
-| Key lives in | the Pi's OTP | nowhere: derived from the client key | a file the initramfs sees | — (plain ext4, no LUKS) |
-| Reboots unattended | yes | no: `infra <host> unlock` each boot | yes | yes |
-| Disk taken alone | stays locked | stays locked | depends on the file | readable |
-| Whole machine taken | unlocks, and gives away every host (see Security model) | stays locked | unlocks | readable |
-| Weak spot | anyone booting the Pi can read the OTP; BOOT is not authenticated (below) | BOOT is not authenticated (below) | — | nothing is encrypted |
+| | `otp` | `tpm` | `remote` | `file:<path>` | (none) |
+|---|---|---|---|---|---|
+| For | Raspberry Pi | x86 with a TPM 2.0 | no TPM (VPS), or a Pi that must not unlock itself | QEMU tests | data that needs no encryption |
+| Key lives in | the Pi's OTP | derived from the client key, sealed by the TPM | nowhere: derived from the client key | a file the initramfs sees | — (plain ext4, no LUKS) |
+| Reboots unattended | yes | yes, but `infra <host> unlock` once per new root, firmware or client key | no: `infra <host> unlock` each boot | yes | yes |
+| Disk taken alone | stays locked | stays locked | stays locked | depends on the file | readable |
+| Whole machine taken | unlocks, and gives away every host (see Security model) | boots its own root only, with its containers | stays locked | unlocks | readable |
+| Weak spot | anyone booting the Pi can read the OTP; BOOT is not authenticated (below) | resetting a discrete TPM chip while it runs; `unlock` after a changed BOOT (below) | BOOT is not authenticated (below) | — | nothing is encrypted |
 
 - Every keyed disk also opens with its derived LUKS key, HKDF-SHA256 of the client key per host
   name (added by `sync` and `regenerate`, replaced by `rotate`).
@@ -83,6 +85,25 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
   Nor is anything else on BOOT authenticated (no Secure Boot or TPM): whoever can write the disk,
   such as the VPS provider, can replace the initramfs and catch the key at the next `unlock`,
   without touching the network.
+- `tpm`: `remote`, plus the TPM. After a remote unlock, the initramfs has the TPM seal the key
+  to the PCRs of that boot: firmware (0), boot loader and kernel (4), Secure Boot state (7),
+  initramfs and kernel command line (9, measured by the kernel's EFI stub; 12, by systemd-boot), in
+  BOOT's `r<root>/tpm.*`. Roots infra stages itself (`regenerate`, `copy-bin`, `rotate`, the
+  `sync` after install) need no `unlock`: at every boot the host replays the TPM's event log and
+  finds the measurements of systemd-boot, the kernel, the initramfs and the command line
+  (`src/pcr.rs`), and `boot stage` seals the LUKS key (kept in `/data/state/luks`) to the PCRs the
+  new files will give. A firmware update, or an event log infra does not understand (it says so at
+  boot), still ends in one `unlock` and a new seal.
+  Once unlocked, the initramfs extends PCR 9, so the running root cannot unseal the key. Booting
+  anything else, or a changed initramfs or command line, gets nothing from the TPM, so an `unlock`
+  you did not expect (no firmware update) may be a changed BOOT waiting to catch the key, as with
+  `remote`. The boot key is in the TPM too (sealed by `boot stage`, to no PCRs), not in the
+  initramfs, so posing as the initramfs takes the machine itself, not a copy of BOOT. The keys
+  cross the TPM's bus encrypted (sessions salted with the TPM's storage key, whose name, kept in
+  `r<root>/*.name`, a chip posing as the TPM cannot match), so a probe on the bus gets nothing. A chip between the TPM and the board can still feed the TPM the measurements of a
+  normal boot while a changed BOOT runs, and so get the key, as can resetting a discrete TPM chip
+  while the root runs and replaying the measurements. Neither works on a firmware TPM (Intel
+  PTT), which has no bus. host.toml `packages` must list `tpm2-tools` and `tpm2-tss-tcti-device`.
 - `file:<path>`: nothing is mounted for it (e.g. QEMU fw_cfg).
 
 ### Platform status
@@ -92,8 +113,8 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
   `packages` must list `systemd-boot`; for a VM also `linux-firmware-none`, or `linux-lts` pulls in
   all firmware). Trial boots use its boot counting: a staged root's entry
   (`loader/entries/r<id>+1.conf`) is booted once and, unless infra commits it, marked bad, so the
-  root before it boots again. Tested in QEMU (OVMF), including a failed trial. Unlock: `remote`;
-  no TPM2 support yet.
+  root before it boots again. Tested in QEMU (OVMF), including a failed trial. Unlock: `remote`
+  or `tpm`.
 
 ## Day to day
 
@@ -131,7 +152,7 @@ them in its cnc):
 | `reboot` | Graceful: containers stopped, /data remounted read-only, staged root tried once |
 | `prune` | Remove unused images and build cache |
 | `sync` | Send the host its keys, and the client key + host addresses to its cnc |
-| `unlock` | Send the derived LUKS key to a remote-unlock host waiting in its initramfs |
+| `unlock` | Send the derived LUKS key to a `remote` or `tpm` host waiting in its initramfs (other commands say when it is) |
 | `recovery-key` | Print the host's derived LUKS key, to open its disk on another machine |
 
 **Setup and host side**: `infra keygen [file]` creates a client key (default
@@ -158,12 +179,11 @@ For scripts and agents, which should not read secrets: `infra secrets encrypt` e
 `enc_*` values of a secrets.toml edited directly, and `infra secrets set section.enc_x` sets one
 from stdin (`openssl rand -hex 32 | infra secrets set vps1.enc_x`). `plan`, `apply` and `build`
 first render the host's declarations locally against the encrypted file (nothing is decrypted), so
-an undefined `{{ section.x }}`, another host's encrypted value or an unencrypted `enc_*` value
-stops them before anything is uploaded.
+an undefined `{{ section.x }}`, another host's section (a host uses only `[shared]` and its own)
+or an unencrypted `enc_*` value stops them before anything is uploaded.
 Values you did not change keep their ciphertext, so diffs show what changed. Hosts get the
 secrets key with `sync`, `regenerate` and `rotate` (`/data/state/secrets-key`), and with each apply only
-`[shared]`'s and their own section's encrypted values (plain values of every section, which
-declarations may use). A cnc has the client key, so `infra secrets` works there too.
+`[shared]`'s and their own section's encrypted values. A cnc has the client key, so `infra secrets` works there too.
 
 ### Replacing the client key
 
@@ -186,12 +206,14 @@ themselves.
 
 ## Containers
 
-A declaration's keys are infra's (`image`, `build`, `from`, `rootless`, `volume`, `env-file`,
+A declaration's keys are infra's (`image`, `build`, `from`, `packages`, `rootless` (true unless set to false), `volume`, `env-file`,
 `secret`, `pre`, `post`, `after`, `login`, `cmd`, `file-owner`, `check-updates`, `include`) or
 podman flags (`network = "host"`, `tty = true`, ...). A declaration is `<name>.cont.toml`;
 `include = "../../shared/cnc/cnc.toml"` (or a list) takes another file's keys as if written in
-the declaration (paths stay relative to the declaration); the declaration's own keys replace
-them. `after` waits for a dependency to run and, with a `health-cmd`, to be healthy
+the declaration (paths stay relative to the declaration); the declaration's own keys, and later
+includes' keys, replace earlier ones, except lists (`volume`, `secret`, `pre`, `packages`, ...),
+which add up, included ones first. Command lines (`cmd`, `entrypoint`, `login`) are replaced.
+host.toml includes pieces the same way (`shared/hosts.toml`). `after` waits for a dependency to run and, with a `health-cmd`, to be healthy
 (tailscale-client's: its tailnet address is up). Volumes: `name:/dst` → `/data/volumes/name`,
 `./path:/dst` → a rendered repo file or directory (a directory is always mounted read-only, so a
 container cannot plant symlinks where the host writes as root; executable files stay
@@ -203,24 +225,27 @@ that path to share it (headplane editing headscale's config). Edits last until t
 or reboot, which write the repo's version again.
 Rootful containers use host networking (the host has no nftables for bridges); rootless ones
 get pasta and may publish ports from 1024 up; a host that needs lower ones sets
-`sysctl = { "net.ipv4.ip_unprivileged_port_start" = 53 }` in host.toml (then `regenerate`). A
-rootless container reaches the rootless podman API at `/run/user/990/podman/podman.sock` by
-mounting it (it shows rootless containers only).
+`sysctl = { "net.ipv4.ip_unprivileged_port_start" = 53 }` in host.toml (then `regenerate`).
+GPU render nodes (`/dev/dri/renderD*`) are root's only; a rootless container that uses the GPU
+gives them to the rootless user's group in its `pre` (homelab's stremio-server).
 
-Untested, for homelab (stremio): a rootless container using the GPU (`device = "/dev/dri"`,
-`group-add = "keep-groups"`) needs uid 990 in the group that owns `/dev/dri/*` on the host, and
-maybe an mdev.conf rule giving the nodes that group (devtmpfs makes them root-only).
+Every cnc is `shared/cnc/cnc.toml` plus `shared/cnc/arch.toml` or `alpine.toml`; its `packages`
+(e.g. smartmontools, for `run-host smartctl -a /dev/sda`) are installed on top of the base image,
+from the repos or, on Arch, the AUR. A cnc mounts only the volumes its declaration lists (homelab's:
+the music ones its scripts use).
 
 `build = [dirs]` merges the directories into one build context with a `Containerfile` at its
 root. Base images go in the declaration, as build arguments: `from = { BASE = "alpine:3.24@sha256:..." }`
-with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of a multi-stage build).
+with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of a multi-stage build);
+`packages = [...]` is the build argument `PACKAGES` (the names, space-separated).
 
 `infra local watch` (kept running by init) checks every minute: it runs health checks (podman
 runs none by itself without systemd), starts containers that stopped by themselves (not those
 stopped with `stop`; at most once a minute, so a crash loop is slowed down) and, when one has
-been down or unhealthy for 10 minutes, sends an alert, and another when it is back. Where to is a
-declaration holding only a `[notify]` table (`shared/notify`): `ntfy = "http(s)://host/topic"`,
-and/or email over SMTP with TLS (`smtp = "smtps://host"`, `smtp-user`, `smtp-password`, `from`,
+been down or unhealthy for 10 minutes, sends an alert, and another when it is back. Where to is
+host.toml's `[notify]` table (`shared/hosts.toml`, rendered by the host with secrets.toml
+values at every apply and boot): `ntfy = "http(s)://host/topic"`,
+and/or email over SMTP with TLS (`[notify.email]`: `smtp = "smtps://host"`, `user`, `password`, `from`,
 `to`; `from` may be `Name <address>`), used when ntfy fails or is not set. infra sends them itself (no container, no curl);
 `infra <host> notify [text]` sends a test each way.
 
@@ -274,5 +299,5 @@ declaration alone.
   comes back with `sync` and `regenerate`, and the cnc's sshd host key is in secrets.toml.
 - Secrets are decrypted on the host into tmpfs, only the values a container references.
 - Every host holds the client key (`sync`, for its cnc) and the secrets key. Root on any one host, or
-  physical possession of an `otp` host (it unlocks itself), therefore means root on every host,
-  every secret in `secrets.toml` and the LUKS keys of `remote` hosts (derived from the client key).
+  physical possession of an `otp` host (it unlocks itself; a `tpm` host whose discrete TPM chip can be reset), therefore means root on every host,
+  every secret in `secrets.toml` and the LUKS keys of `remote` and `tpm` hosts (derived from the client key).

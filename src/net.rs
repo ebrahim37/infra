@@ -14,7 +14,7 @@
 // the host's.
 // After that, every request is "run this argv", in frames of [kind: u8][len: u16 BE][payload] on
 // one QUIC stream. Host-side operations are `infra local ...` argvs.
-use crate::Result;
+use crate::{At, Result};
 use iroh::endpoint::{presets, BindOpts, Connection, Incoming, IncomingAddr, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use ring::aead::{LessSafeKey, UnboundKey, CHACHA20_POLY1305};
@@ -163,7 +163,7 @@ fn relay_mode(text: &str) -> Result<RelayMode> {
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         match l {
             "n0" => urls.extend(RelayMode::Default.relay_map().urls::<Vec<_>>()),
-            _ => urls.push(l.parse().map_err(|e| format!("relay {l}: {e}"))?),
+            _ => urls.push(l.parse().at(format!("relay {l}"))?),
         }
     }
     Ok(if urls.is_empty() { RelayMode::Disabled } else { RelayMode::custom(urls) })
@@ -274,6 +274,8 @@ fn set_winsize(fd: i32, (rows, cols): (u16, u16)) {
 /// ends the daemon once no session is open, and init starts it again with them.
 pub fn daemon(key_path: String, port: u16) -> Result<()> {
     eprintln!("infra: listening on UDP port {port}");
+    // An initramfs's daemon (infra.key=remote or tpm, with the boot key) only unlocks.
+    let unlock_only = key_path.ends_with("boot-identity");
     let current = move || (crate::read_trimmed(&key_path), crate::read_trimmed("/etc/infra/relays").unwrap_or("n0".into()));
     let started = current();
     let key = started.0.clone().ok_or("cannot read the host key")?;
@@ -312,7 +314,7 @@ pub fn daemon(key_path: String, port: u16) -> Result<()> {
                 let Some(open) = session.upgrade() else { return };
                 // Sessions run on their own threads (see Reader, Writer).
                 let _ = std::thread::Builder::new().spawn(move || {
-                    if let Err(e) = serve(&conn, rd, wr, &peer, &addr) {
+                    if let Err(e) = serve(&conn, rd, wr, &peer, &addr, unlock_only) {
                         eprintln!("infra: {addr:?}: {e}");
                     }
                     drop(open);
@@ -425,7 +427,7 @@ pub fn sessions() -> Vec<(String, String, u64, String)> {
     found
 }
 
-fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str, addr: &IncomingAddr) -> Result<()> {
+fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str, addr: &IncomingAddr, unlock_only: bool) -> Result<()> {
     let (kind, req) = block_on(async { tokio::time::timeout(Duration::from_secs(10), rd.next()).await }).map_err(|_| "no request")??;
     if kind != REQ {
         return Err("expected request".into());
@@ -435,6 +437,10 @@ fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str, addr: &I
         return Err("empty argv".into());
     }
     eprintln!("infra: {} runs {:?}", peer.get(..16).unwrap_or(peer), req.argv.first().unwrap());
+    if unlock_only && req.argv[0] != "/usr/lib/infra/unlock" {
+        wr.write(STDERR, b"infra: the host is waiting in its initramfs for `infra <host> unlock`\n")?;
+        return exit(conn, wr, 1);
+    }
     let session = Session::open(peer, addr, &req.argv);
 
     let mut cmd = std::process::Command::new(&req.argv[0]);
@@ -473,7 +479,7 @@ fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str, addr: &I
         Ok(s) => s,
         Err(e) => {
             wr.write(STDERR, format!("infra: {}: {e}\n", req.argv[0]).as_bytes())?;
-            return wr.write(EXIT, &127i32.to_be_bytes());
+            return exit(conn, wr, 127);
         }
     };
     // Closes our copies of the terminal's other end, so its output ends when the process does.
@@ -515,9 +521,12 @@ fn serve(conn: &Connection, mut rd: Reader, mut wr: Writer, peer: &str, addr: &I
     let status = child.wait()?;
     output?;
     use std::os::unix::process::ExitStatusExt;
-    let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    exit(conn, wr, status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+}
+
+/// Sends the exit code and closes the connection once the client has it (it waits for that).
+fn exit(conn: &Connection, mut wr: Writer, code: i32) -> Result<()> {
     wr.write(EXIT, &code.to_be_bytes())?;
-    // Closed once the client has the exit code (it waits for that).
     wr.0.finish()?;
     block_on(async { tokio::time::timeout(Duration::from_secs(5), wr.0.stopped()).await.ok() });
     conn.close(0u32.into(), b"");
@@ -529,6 +538,9 @@ pub struct Target {
     pub addresses: Vec<String>,
     /// The (private) keys it may hold, derived from our client keys (see client::host_keys).
     pub keys: Vec<String>,
+    /// The keys of its initramfs, when it is not the target: one answering means the host waits
+    /// for `infra <host> unlock`.
+    pub boot: Vec<String>,
     /// The relays it may be reached at (see relay_mode).
     pub relays: String,
 }
@@ -556,16 +568,18 @@ async fn connect(target: &Target, key: &str) -> Result<(Endpoint, Connection, Re
     let mut addrs: Vec<TransportAddr> = target.addresses.iter().flat_map(|a| a.to_socket_addrs().into_iter().flatten()).map(TransportAddr::Ip).collect();
     addrs.extend(relay_mode(&target.relays)?.relay_map().urls::<Vec<_>>().into_iter().map(TransportAddr::Relay));
     let mut tries = tokio::task::JoinSet::new();
-    for host_key in &target.keys {
+    for (host_key, boot) in target.keys.iter().map(|k| (k, false)).chain(target.boot.iter().map(|k| (k, true))) {
         let addr = EndpointAddr::from_parts(iroh_key(host_key)?.public(), addrs.clone());
-        tries.spawn(handshake(ep.clone(), key.to_string(), addr, host_key.clone()));
+        let try_ = handshake(ep.clone(), key.to_string(), addr, host_key.clone());
+        tries.spawn(async move { (boot, try_.await) });
     }
     let mut last = crate::Error::from("no host keys");
     let found = tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(t) = tries.join_next().await {
             match t? {
-                Ok(s) => return Ok(s),
-                Err(e) => last = e,
+                (false, Ok(s)) => return Ok(s),
+                (true, Ok(_)) => return Err("the host is waiting in its initramfs for `infra <host> unlock`".into()),
+                (_, Err(e)) => last = e,
             }
         }
         Err(last)

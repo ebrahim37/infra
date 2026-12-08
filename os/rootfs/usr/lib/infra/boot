@@ -6,7 +6,9 @@
 #   boot stage <root dir> <id> [try]        stage root <id> on this host: as default, or for one tryboot
 #   boot stage <root dir> <id> <dir> <uuid> stage it into <dir>, an image's BOOT with FAT UUID <uuid>
 #   boot commit                             after a successful tryboot, make the running root default
+#   boot calibrate                          infra.key=tpm: learn this boot's measurements (see seal_luks)
 #   boot reboot                             reboot, once into the staged root if there is one
+#   boot tpm seal|unseal <dir> <name> [<pcrs>]  seal stdin into the TPM / print it (see tpm)
 #   boot luks <file>                        apply the client's derived LUKS keys to the disk
 #   boot own-key                            print the key the disk opens with by itself (init uses it too)
 #   boot current                            print the running root's id
@@ -14,6 +16,8 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mnt=/run/infra/boot
+# infra.key=tpm: the PCRs the LUKS key is sealed to (init's pcrs).
+PCRS=sha256:0,4,7,9,12
 
 # The value of kernel argument $1.
 arg() {
@@ -68,13 +72,23 @@ stage() {
 	kver=$(ls "$root/lib/modules")
 	features="base ext4 cryptsetup scsi usb mmc nvme virtio ata infra"
 	[ "$BOOT" = rpi ] && features="$features infra-rpi"
-	# Only a remote-unlock root has a boot key (see os/build-root).
-	[ ! -f "$root/etc/infra/boot-identity" ] || features="$features infra-remote"
+	seal=
+	case " $CMDLINE " in *" infra.key=tpm "*) features="$features infra-tpm"; [ -n "${4:-}" ] || seal=1 ;; esac
+	# Only a remote-unlock root has a boot key (see os/build-root). A tpm host's TPM keeps it (sealed
+	# below), so a copy of BOOT cannot pose as its initramfs; an image's holds it (the install key).
+	if [ -f "$root/etc/infra/boot-identity" ]; then
+		features="$features infra-remote"
+		[ "$seal" = 1 ] || features="$features infra-boot-key"
+	fi
 	dir=$out/r$id cmdline="$CMDLINE panic=10 infra.root=$id $data"
 	rm -rf "$dir.new"
 	mkdir -p "$dir.new"
 	mkinitfs -b "$root" -P "$root/etc/mkinitfs/features.d" -F "$features" -i "$root/usr/lib/infra/init" -o "$dir.new/initramfs" "$kver"
 	cp "$root"/boot/vmlinuz-* "$dir.new/"
+	if [ "$seal" = 1 ]; then
+		tpm seal "$dir.new" boot < "$root/etc/infra/boot-identity" || { echo "infra: the TPM cannot seal the boot key" >&2; exit 1; }
+		seal_luks "$root" "$dir.new" "$cmdline" "$id"
+	fi
 	if [ "$BOOT" = rpi ]; then
 		echo "$cmdline" > "$dir.new/cmdline.txt"
 		# Firmware files are shared; device trees and overlays live under os_prefix. A Pi 4 loads only
@@ -128,6 +142,46 @@ commit() {
 	umount "$mnt"
 }
 
+# infra.key=tpm: the PCRs of a root's first boot are predicted, so the LUKS key is sealed before
+# it ever runs and a new root, binary or key unlocks by itself: `boot calibrate` (at every boot)
+# has infra replay this boot's TPM event log and find what in it measured systemd-boot, the kernel,
+# the initramfs and the command line (see src/pcr.rs); seal_luks <root dir> <dir> <cmdline> <id> seals
+# the LUKS key (kept by `infra local rekey`) into <dir>/tpm.* to that log with <dir>'s files in
+# their place. Without a prediction the root's first boot waits for `unlock`, as before.
+calibrate() {
+	case " $(cat /proc/cmdline) " in *" infra.key=tpm "*) ;; *) return 0 ;; esac
+	mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
+	id=$(arg infra.root) c=$(mktemp -d) r=0
+	mount_boot
+	tpm2 pcrread -Q -o $c/pcrs $PCRS &&
+		/usr/lib/infra/bin/infra local pcrs calibrate $c/pcrs "$mnt/EFI/BOOT/BOOTX64.EFI" "$mnt/r$id"/vmlinuz-* "$mnt/r$id/initramfs" "$(options "$id")" "$id" > $c/template &&
+		mv $c/template /run/infra/pcrs || { echo "infra: no PCR predictions this boot: new roots will wait for \`unlock\`" >&2; r=1; }
+	umount "$mnt"
+	rm -rf $c
+	return $r
+}
+
+# The command line of root $1's boot entry.
+options() {
+	sed -n 's/^options //p' "$mnt/loader/entries/r$1.conf" "$mnt/loader/entries/r$1"+*.conf 2>/dev/null | head -n 1
+}
+
+seal_luks() {
+	if [ ! -s /run/infra/pcrs ] || [ ! -s /data/state/luks ]; then
+		echo "infra: no PCR prediction: the new boot waits for \`unlock\` once" >&2
+		return 0
+	fi
+	c=$(mktemp)
+	if "$1/usr/lib/infra/bin/infra" local pcrs predict /run/infra/pcrs "$1/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$2"/vmlinuz-* "$2/initramfs" "$3" "$4" > $c &&
+		tpm seal "$2" tpm $PCRS $c < /data/state/luks; then
+		echo "infra: the TPM sealed the key for the new boot"
+	else
+		rm -f "$2"/tpm.*
+		echo "infra: cannot seal the key for the new boot: it waits for \`unlock\` once" >&2
+	fi
+	rm -f $c
+}
+
 # The key the disk opens with by itself: the OTP's, or a file:'s (QEMU tests); none for remote.
 # file: only reads what the initramfs can already see (e.g. qemu fw_cfg): nothing is mounted for it.
 own_key() {
@@ -178,6 +232,47 @@ luks() {
 	done < "$1"
 }
 
+# `tpm seal <dir> <name> [<pcrs> [<values>]]` has the TPM seal stdin into <dir>/<name>.{pub,priv,name},
+# to PCRs <pcrs> if given (their current values, or those in file <values>, as `tpm2 pcrread -o`); `tpm unseal` prints it (if the PCRs are the same again). It crosses the
+# TPM's bus encrypted, in sessions salted with the TPM's storage key, which a chip posing as the TPM
+# cannot match (its name, <name>.name, is checked). An ECC key: the RSA keys some Infineon TPMs make
+# can be factored (ROCA, CVE-2017-15361). The raw device: the kernel's resource manager (tpmrm0)
+# would end a session when the command that started it exits, so each command's objects are
+# flushed after it.
+export TPM2TOOLS_TCTI=device:/dev/tpm0
+tpm2_() {
+	tpm2 "$@" && tpm2 flushcontext -t
+}
+tpm() {
+	op=$1 n=$2/$3 pcrs=${4:-} values=${5:-} t=$(mktemp -d) r=0
+	tpm2_ createprimary -Q -C o -G ecc -c $t/primary.ctx && tpm_$op || r=1
+	# A failed command leaves its objects and sessions behind.
+	tpm2 flushcontext -t && tpm2 flushcontext -l && tpm2 flushcontext -s || :
+	rm -rf $t
+	return $r
+}
+tpm_seal() {
+	attrs='fixedtpm|fixedparent|noda|userwithauth' policy=
+	if [ -n "$pcrs" ]; then
+		tpm2_ createpolicy -Q --policy-pcr -l $pcrs ${values:+-f $values} -L $t/policy || return
+		attrs='fixedtpm|fixedparent|noda|adminwithpolicy' policy="-L $t/policy"
+	fi
+	tpm2_ readpublic -Q -c $t/primary.ctx -n $n.name &&
+		tpm_session --hmac-session --enable-decrypt &&
+		tpm2_ create -Q -C $t/primary.ctx -P session:$t/session $policy -a $attrs -i - -u $n.pub -r $n.priv
+}
+tpm_unseal() {
+	tpm2_ load -Q -C $t/primary.ctx -u $n.pub -r $n.priv -c $t/key.ctx || return
+	if [ -n "$pcrs" ]; then
+		tpm_session --policy-session --enable-encrypt && tpm2_ policypcr -Q -S $t/session -l $pcrs
+	else
+		tpm_session --hmac-session --enable-encrypt
+	fi && tpm2_ unseal -c $t/key.ctx -p session:$t/session
+}
+tpm_session() {
+	tpm2_ startauthsession -Q $1 -c $t/primary.ctx -n $n.name -S $t/session && tpm2_ sessionconfig -Q $2 $t/session
+}
+
 # 64 hex characters, all zeros when nothing was programmed.
 otp() {
 	vcmailbox 0x00030081 40 40 0 8 0 0 0 0 0 0 0 0 | sed 's/0x//g' | awk '{for (i = 8; i < 16; i++) printf "%s", $i}'
@@ -193,10 +288,12 @@ reboot_() {
 case ${1:-} in
 stage) shift; stage "$@" ;;
 commit) commit ;;
+calibrate) calibrate ;;
 reboot) reboot_ ;;
+tpm) shift; tpm "$@" ;;
 luks) luks "$2" ;;
 own-key) own_key ;;
 current) arg infra.root ;;
 coldplug) coldplug ;;
-*) echo "usage: boot stage|commit|reboot|luks|own-key|current|coldplug" >&2; exit 2 ;;
+*) echo "usage: boot stage|commit|calibrate|reboot|tpm|luks|own-key|current|coldplug" >&2; exit 2 ;;
 esac

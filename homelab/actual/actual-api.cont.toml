@@ -1,0 +1,10 @@
+# Actual Budget's HTTP API (LAN :5007).
+image = "docker.io/jhonderson/actual-http-api:latest@sha256:3136e31fe51d998d95ca682c2ed3db7826645759de77b00246b8453bb9bd66e4"
+after = ["actual"]
+publish = ["5007:5007"]
+env = [
+    "ACTUAL_SERVER_PASSWORD={{ homelab.actual_server_password }}",
+    "API_KEY={{ homelab.actual_api_key }}",
+    "ACTUAL_SERVER_URL=http://host.containers.internal:5006/",
+]
+volume = ["actual-api-data:/data"]

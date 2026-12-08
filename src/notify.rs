@@ -1,6 +1,6 @@
 // Alerts (see host::watch): an ntfy POST, and email over SMTP with TLS from the start
 // (smtps://host[:port], 465 by default) when that fails or is not set.
-use crate::spec::Notify;
+use crate::spec::{Email, Notify};
 use crate::{http, Result};
 use std::io::{BufRead, BufReader, Write};
 
@@ -20,12 +20,12 @@ fn base64(data: &[u8]) -> String {
 }
 
 /// Sends an email to `to`, logging in with AUTH PLAIN.
-pub fn email(n: &Notify, title: &str, message: &str) -> Result<()> {
-    let server = n["smtp"].strip_prefix("smtps://").ok_or("smtp: expected smtps://host[:port]")?;
+pub fn email(e: &Email, title: &str, message: &str) -> Result<()> {
+    let server = e.smtp.strip_prefix("smtps://").ok_or("smtp: expected smtps://host[:port]")?;
     let (host, port) = http::host_port(server, 465)?;
     let mut s = BufReader::new(http::connect(host, port)?);
-    let (from, to) = (&n["from"], &n["to"]);
-    let auth = base64(format!("\0{}\0{}", n["smtp-user"], n["smtp-password"]).as_bytes());
+    let (from, to) = (&e.from, &e.to);
+    let auth = base64(format!("\0{}\0{}", e.user, e.password).as_bytes());
     // `from` may carry a name ("Name <address>"); MAIL FROM takes just the address.
     let address = from.rsplit_once('<').map_or(from.as_str(), |(_, a)| a.trim_end_matches('>'));
     // SMTP lines end in CRLF (servers may refuse a bare LF), and a body line starting with "." gets
@@ -55,12 +55,15 @@ pub fn email(n: &Notify, title: &str, message: &str) -> Result<()> {
 
 pub fn send(n: &Notify, title: &str, message: &str) -> Result<()> {
     let message = if message.is_empty() { title } else { message };
-    let Some(url) = n.get("ntfy") else { return email(n, title, message) };
-    match ntfy(url, title, message) {
-        Err(e) if n.contains_key("smtp") => {
-            eprintln!("infra: ntfy: {e}; sending email");
-            email(n, title, message)
-        }
-        r => r,
+    match (&n.ntfy, &n.email) {
+        (None, Some(e)) => email(e, title, message),
+        (Some(url), e) => match (ntfy(url, title, message), e) {
+            (Err(err), Some(e)) => {
+                eprintln!("infra: ntfy: {err}; sending email");
+                email(e, title, message)
+            }
+            (r, _) => r,
+        },
+        (None, None) => Ok(()),
     }
 }

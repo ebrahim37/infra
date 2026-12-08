@@ -1,14 +1,11 @@
-# Reverse proxy for every public name (*.{{ vps1.base_domain }}), with certificates from Cloudflare DNS.
+# Reverse proxy for every public name (*.{{ shared.base_domain }}), with certificates from Cloudflare DNS.
 # Backends publish on the host's 127.0.0.1, which pasta maps to 169.254.1.3 here.
-image = "ghcr.io/caddy-dns/cloudflare:latest@sha256:a875256c4a171d14cba5d8f727a9ad14ad42621997ce25565a9bc162d6cd8dfa"
-rootless = true
+include = "../../shared/caddy.toml"
 network = "pasta:--map-host-loopback,169.254.1.3"
 publish = ["80:80", "443:443", "443:443/udp"]
 env = [
-    "BASE_DOMAIN={{ vps1.base_domain }}",
-    "CF_API_TOKEN={{ vps1.cloudflare_api_token }}",
     "CSV_AUTH_TOKEN={{ vps1.csv_auth_token }}",
     "NTFY_WATCH_AUTH_TOKEN={{ vps1.ntfy_watch_auth_token }}",
     "NAVIDROME_WATCH_TOKEN={{ vps1.navidrome_watch_token }}",
 ]
-volume = ["./conf:/etc/caddy", "caddy-data:/data", "caddy-logs:/var/log"]
+volume = ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data", "caddy-logs:/var/log"]

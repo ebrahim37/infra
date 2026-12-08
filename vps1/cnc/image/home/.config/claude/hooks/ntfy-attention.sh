@@ -3,7 +3,7 @@
 # Wired to PermissionRequest, PreToolUse (AskUserQuestion|ExitPlanMode) and
 # Notification (idle_prompt|elicitation_dialog) in ~/.claude/settings.json.
 
-ntfy_url="${CLAUDE_NTFY_URL:-http://100.64.0.1:2586/omp}"
+ntfy_url="${CLAUDE_NTFY_URL:-http://100.64.0.1:2586/omp}" # ntfy on vps1
 
 input=$(cat)
 

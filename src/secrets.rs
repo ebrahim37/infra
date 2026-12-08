@@ -4,7 +4,7 @@
 // Edits replace only those values in the text (found by the TOML parser, with their positions), so
 // comments, layout and the ciphertext of unchanged values stay as they are.
 use crate::net::{hex, unhex};
-use crate::Result;
+use crate::{At, Result};
 use ring::aead::{Aad, LessSafeKey, Nonce};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -84,7 +84,7 @@ fn values(text: &str) -> Result<Vec<Enc>> {
         }
         Ok(())
     }
-    let doc = DeTable::parse(text).map_err(|e| format!("secrets.toml: {e}"))?;
+    let doc = DeTable::parse(text).at("secrets.toml")?;
     let mut out = vec![];
     walk(text, "", 0, &DeValue::Table(doc.into_inner()), &mut out)?;
     out.sort_by_key(|e| e.span.start);
@@ -153,7 +153,7 @@ pub fn set(text: &str, path: &str, value: &str, key: &str) -> Result<String> {
     let out = if let Some(e) = values(text)?.into_iter().find(|e| e.path == path) {
         format!("{}{sealed}{}", &text[..e.span.start], &text[e.span.end..])
     } else {
-        let doc = DeTable::parse(text).map_err(|e| format!("secrets.toml: {e}"))?;
+        let doc = DeTable::parse(text).at("secrets.toml")?;
         // A [section]'s value spans its header; its subsections' headers (also tables) come later.
         let found = doc.get_ref().iter().find(|(k, _)| k.get_ref() == section).map(|(_, v)| match v.get_ref() {
             DeValue::Table(t) => t.values().filter(|v| !(matches!(v.get_ref(), DeValue::Table(_)) && text[v.span()].starts_with('[')))
@@ -182,8 +182,8 @@ pub fn rekey(text: &str, old: &str, new: &str) -> Result<String> {
     })
 }
 
-/// What a host gets of secrets.toml: every plain value (declarations may use other hosts' ones),
-/// but the encrypted values of `[shared]` and its own section only.
+/// What a host gets of secrets.toml: the encrypted values of `[shared]` and its own section only
+/// (the plain values of other sections come along, but declarations cannot use them).
 pub fn portion(text: &str, host: &str) -> Result<String> {
     let (mut out, mut at) = (String::new(), 0);
     for e in values(text)? {

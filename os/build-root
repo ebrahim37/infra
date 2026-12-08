@@ -24,9 +24,9 @@ echo "$HOST" > "$root/etc/hostname"
 [ ! -s "$src/sysctl.conf" ] || cp "$src/sysctl.conf" "$root/etc/sysctl.d/90-host.conf"
 cp "$src/host.env" "$root/etc/infra/host.env"
 cp "$src/clients" "$src/relays" "$root/etc/infra/"
-# The initramfs of an infra.key=remote host serves `infra <host> unlock` with this key (see
-# usr/lib/infra/init).
-case " $CMDLINE " in *" infra.key=remote "*) install -m 0600 "$src/boot-identity" "$root/etc/infra/boot-identity" ;; esac
+# The initramfs of an infra.key=remote (or tpm) host serves `infra <host> unlock` with this key
+# (see usr/lib/infra/init).
+case " $CMDLINE " in *" infra.key=remote "* | *" infra.key=tpm "*) install -m 0600 "$src/boot-identity" "$root/etc/infra/boot-identity" ;; esac
 if [ -f "$src/infra" ]; then bin=$src/infra; else bin=/usr/bin/infra; fi
 install -D -m 0755 "$bin" "$root/usr/lib/infra/bin/infra"
 ln -sf ../lib/infra/bin/infra "$root/usr/bin/infra"

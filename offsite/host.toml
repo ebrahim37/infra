@@ -1,5 +1,6 @@
 # Raspberry Pi 4B booting from a USB-SATA SSD; the LUKS key lives in the Pi's OTP.
-address = ["100.64.0.6:7350", "192.168.1.3:7350"]
+include = "../shared/hosts.toml"
+address = ["100.64.0.6:7350", "192.168.1.3:7350"]  # tailnet, LAN
 arch = "aarch64"
 boot = "rpi"
 # The Pi kernel, its firmware (start4.elf, ...) and vcmailbox, which reads the OTP key.

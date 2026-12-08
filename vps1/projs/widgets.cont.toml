@@ -1,4 +1,4 @@
 # Widgets service: runs the cnc's ~/projs (cnc-data/projs/widgets).
 include = "bun.toml"
 publish = ["127.0.0.1:26281:3000"]
-volume = ["/data/volumes/cnc-data/projs/widgets:/src:ro", "./entrypoint.sh:/usr/local/bin/entrypoint.sh:ro", "projs-widgets-node:/app/node_modules"]
+volume = ["/data/volumes/cnc-data/projs/widgets:/src:ro", "projs-widgets-node:/app/node_modules"]

@@ -1,8 +1,0 @@
-# vps1's Beszel agent (shared/beszel-agent, with the same image): rootless, so no disk (no
-# S.M.A.R.T.), and it reads the rootless containers through the podman API.
-include = "../../shared/beszel-agent/beszel-agent.cont.toml"
-rootless = true
-device = []
-cap-add = []
-env = ["LISTEN={{ host.tailnet_ipv4 }}:45876", "KEY={{ vps1.beszel_ssh_public_key }}", "DOCKER_HOST=unix:///run/user/990/podman/podman.sock"]
-volume = ["beszel-agent-data:/var/lib/beszel-agent", "/run/user/990/podman/podman.sock:/run/user/990/podman/podman.sock:ro"]

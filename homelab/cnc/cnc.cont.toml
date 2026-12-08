@@ -1,0 +1,8 @@
+# homelab's cnc (Arch), with what format-usb, `run-host smartctl` and its scripts (ydl,
+# import-mornye) need, and the two volumes those scripts use.
+include = ["../../shared/cnc/cnc.toml", "../../shared/cnc/arch.toml"]
+build = ["../../shared/cnc/common", "../../shared/cnc/arch", "image"]
+packages = ["exfatprogs", "smartmontools", "ffmpeg", "python-mutagen", "rsync", "yt-dlp", "rsgain"]
+# Owned by the rootless user (navidrome and mornye), whichever container starts first.
+pre = [["install", "-d", "-o", "990", "-g", "990", "/data/volumes/navidrome-music", "/data/volumes/mornye-downloads"]]
+volume = ["navidrome-music:/volumes/navidrome-music", "mornye-downloads:/volumes/mornye-downloads"]

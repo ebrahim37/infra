@@ -5,6 +5,7 @@
 # them) = ~/.config/infra (client key and host addresses, written by `infra <host> sync`); its sshd
 # host key is a secret.
 login = ["su", "-", "ebrahim"]
+rootless = false
 network = "host"
 # Nested podman/docker (rootful and rootless). Their storage is outside /data/volumes (and backups),
 # like the old /var/tmp/cnc-* directories.

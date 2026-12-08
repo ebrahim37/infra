@@ -1,6 +1,6 @@
 // Host side: `infra daemon` and the `infra local ...` operations it runs for clients.
 use crate::net::{self, hex};
-use crate::spec::{host_path, render_all, Container, Manifest};
+use crate::spec::{host_path, render_all, Container, Desired, Manifest};
 use crate::{die, ui, Result, STATE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -59,8 +59,12 @@ fn output(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Writes a file only root (or this user) can read, by rename; missing directories are made 0700.
 pub fn write_private(path: impl AsRef<std::path::Path>, data: &[u8]) -> Result<()> {
     let path = path.as_ref();
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
@@ -84,20 +88,20 @@ fn load_manifest() -> Result<Manifest> {
 /// The containers this host should run, rendered from the stored declarations. Rendering runs
 /// decryption, so apply and boot keep the result in tmpfs (next to the secrets it holds) for the
 /// commands in between.
-fn desired() -> Result<Vec<Container>> {
-    if let Some(c) = std::fs::read(DESIRED).ok().and_then(|d| serde_json::from_slice(&d).ok()) {
-        return Ok(c);
+fn desired() -> Result<Desired> {
+    if let Some(d) = std::fs::read(DESIRED).ok().and_then(|d| serde_json::from_slice(&d).ok()) {
+        return Ok(d);
     }
     let m = load_manifest()?;
-    if m.sources.is_empty() {
-        return Ok(vec![]);
+    if m.sources.is_empty() && m.notify.is_none() {
+        return Ok(Desired::default());
     }
     render_all(&m, &format!("{STATE}/secrets.toml"))
 }
 
 /// Caches rendered declarations; only apply and boot write it, with the lock held.
-fn store_desired(containers: &[Container]) -> Result<()> {
-    write_private(DESIRED, &serde_json::to_vec(containers)?)
+fn store_desired(d: &Desired) -> Result<()> {
+    write_private(DESIRED, &serde_json::to_vec(d)?)
 }
 
 /// Hash of everything that defines a container. Only root and the rootless user can read labels,
@@ -246,13 +250,13 @@ fn healthy(c: &Container) -> bool {
     podman(c.rootless).args(["healthcheck", "run", &c.name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-/// The host's notify declaration.
-fn notify_config(containers: &[Container]) -> Result<&crate::spec::Notify> {
-    Ok(containers.iter().find_map(|c| c.notify.as_ref()).ok_or("this host has no notify declaration")?)
+/// host.toml's `[notify]`.
+fn notify_config(d: &Desired) -> Result<&crate::spec::Notify> {
+    Ok(d.notify.as_ref().ok_or("this host's host.toml has no [notify]")?)
 }
 
-fn notify(containers: &[Container], title: &str, message: &str) -> Result<()> {
-    crate::notify::send(notify_config(containers)?, title, message)
+fn notify(d: &Desired, title: &str, message: &str) -> Result<()> {
+    crate::notify::send(notify_config(d)?, title, message)
 }
 
 fn hostname() -> String {
@@ -261,7 +265,7 @@ fn hostname() -> String {
 
 /// `local watch`, kept running by init. Every minute, unless another operation holds the lock: runs
 /// health checks (podman runs none by itself without systemd), starts containers that stopped
-/// without `stop` (so at most once a minute), and sends an alert through the notify declaration
+/// without `stop` (so at most once a minute), and sends an alert through host.toml's `[notify]`
 /// when one has been down or unhealthy for 10 minutes, and again when it is back.
 fn watch() -> Result<bool> {
     let mut down: BTreeMap<String, (std::time::Instant, bool)> = BTreeMap::new();
@@ -271,9 +275,9 @@ fn watch() -> Result<bool> {
         if std::path::Path::new(STOPPING).exists() {
             continue;
         }
-        let (Ok(m), Ok(have)) = (desired(), existing()) else { continue };
-        down.retain(|n, _| m.iter().any(|c| &c.name == n));
-        for c in m.iter().filter(|c| c.notify.is_none()) {
+        let (Ok(d), Ok(have)) = (desired(), existing()) else { continue };
+        down.retain(|n, _| d.containers.iter().any(|c| &c.name == n));
+        for c in &d.containers {
             let e = have.get(&(c.name.clone(), c.rootless));
             let held = std::path::Path::new(&format!("{STOPPED}/{}", c.name)).exists();
             let running = e.is_some_and(|e| e.state == "running");
@@ -285,14 +289,14 @@ fn watch() -> Result<bool> {
             }
             if held || running && (!c.health || healthy(c)) {
                 if down.remove(&c.name).is_some_and(|(_, sent)| sent) {
-                    let _ = notify(&m, &format!("{}: {} is back up", hostname(), c.name), "");
+                    let _ = notify(&d, &format!("{}: {} is back up", hostname(), c.name), "");
                 }
                 continue;
             }
             let (since, sent) = down.entry(c.name.clone()).or_insert((std::time::Instant::now(), false));
             if !*sent && since.elapsed() >= std::time::Duration::from_secs(600) {
                 let state = e.map_or("missing (apply failed?)".to_string(), |e| format!("{} {}", e.state, e.status));
-                *sent = notify(&m, &format!("{}: {} is down", hostname(), c.name), &state)
+                *sent = notify(&d, &format!("{}: {} is down", hostname(), c.name), &state)
                     .inspect_err(|err| eprintln!("infra watch: notify: {err}"))
                     .is_ok();
             }
@@ -317,10 +321,7 @@ fn build(c: &Container, no_cache: bool) -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let ctx = std::fs::File::open(format!("{dir}.ctx")).map_err(|_| format!("{}: build context was not uploaded", c.name))?;
-    unpack(std::io::BufReader::new(ctx), &dir, false)?;
-    if c.rootless {
-        run(Command::new("chown").args(["-R", &format!("{ROOTLESS}:{ROOTLESS}"), &dir]))?;
-    }
+    unpack(std::io::BufReader::new(ctx), &dir, false, c.rootless.then_some(ROOTLESS))?;
     let mut cmd = podman(c.rootless);
     // Host networking: rootful bridges need nftables, which hosts do not have.
     cmd.args(["build", "--pull=newer", "--network=host", "--label", &format!("infra.context={}", c.build.as_deref().unwrap_or_default()), "-t", &c.image]);
@@ -372,10 +373,6 @@ fn reconcile(containers: &[Container], o: &Opts) -> Result<bool> {
             continue;
         }
         let result = (|| -> Result<&str> {
-            // Not a container: infra sends alerts itself.
-            if c.notify.is_some() {
-                return Ok("unchanged");
-            }
             if moved && !o.plan {
                 remove(!c.rootless, &c.name)?;
             }
@@ -446,9 +443,12 @@ fn reconcile(containers: &[Container], o: &Opts) -> Result<bool> {
 }
 
 /// Unpacks a bundle (see client::append) into `dir`, new files at relative paths only; with
-/// `manifest_only`, manifest.json is returned instead of written.
-pub fn unpack(mut r: impl Read, dir: &str, manifest_only: bool) -> Result<Option<Manifest>> {
-    let mut manifest = None;
+/// `manifest_only`, manifest.json is returned instead of written. With `owner`, everything (`dir`
+/// too) becomes that user's: each file while it is open, the directories (root's until then)
+/// last, deepest first. The owner can change nothing in the tree before that, so it cannot point
+/// a path that root then chowns elsewhere, as it could during a `chown -R`.
+pub fn unpack(mut r: impl Read, dir: &str, manifest_only: bool, owner: Option<u32>) -> Result<Option<Manifest>> {
+    let (mut manifest, mut dirs) = (None, BTreeSet::from([std::path::PathBuf::new()]));
     let mut len = [0u8; 2];
     while r.read(&mut len[..1])? == 1 {
         r.read_exact(&mut len[1..])?;
@@ -470,13 +470,21 @@ pub fn unpack(mut r: impl Read, dir: &str, manifest_only: bool) -> Result<Option
         } else {
             let dst = std::path::Path::new(dir).join(&path);
             std::fs::create_dir_all(dst.parent().unwrap())?;
+            dirs.extend(std::path::Path::new(&path).ancestors().skip(1).map(|d| d.to_path_buf()));
             let mode = u16::from_be_bytes([head[0], head[1]]) as u32 & 0o777;
             let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&dst)?;
+            if let Some(o) = owner {
+                std::os::unix::fs::fchown(&f, Some(o), Some(o))?;
+            }
             std::io::copy(&mut data, &mut f)?
         };
         if copied != size {
             return Err("upload cut short".into());
         }
+    }
+    // A subdirectory sorts after its parent.
+    for d in dirs.iter().rev().filter(|_| owner.is_some()) {
+        std::os::unix::fs::lchown(std::path::Path::new(dir).join(d), owner, owner)?;
     }
     Ok(manifest)
 }
@@ -526,15 +534,13 @@ fn status() -> Result<()> {
     if std::path::Path::new(net::RESTARTING).exists() {
         row("daemon", ui::yellow("has a new key or relays: it restarts once the sessions above end"));
     }
-    let m = desired()?;
+    let d = desired()?;
     let have = existing()?;
+    let alerts: Vec<&str> = d.notify.iter().flat_map(|n| [n.ntfy.as_ref().map(|_| "ntfy"), n.email.as_ref().map(|_| "email")]).flatten().collect();
+    row("alerts", if alerts.is_empty() { ui::yellow("none (host.toml has no [notify])") } else { alerts.join(", ") });
+    let m = d.containers;
     println!();
     for c in &m {
-        if let Some(n) = &c.notify {
-            let to: Vec<&str> = ["ntfy", "smtp"].into_iter().filter(|k| n.contains_key(*k)).map(|k| if k == "smtp" { "email" } else { k }).collect();
-            println!("  {} {:<22} {}", ui::dim("●"), ui::bold(&c.name), ui::dim(&format!("alerts: {}", to.join(", "))));
-            continue;
-        }
         let e = have.get(&(c.name.clone(), c.rootless));
         let (dot, state, detail) = match e {
             Some(e) if e.status.contains("unhealthy") => (ui::yellow("●"), ui::yellow("unhealthy"), e.status.clone()),
@@ -590,6 +596,12 @@ fn rekey(src: &str) -> Result<()> {
     // By the disk, like boot stage: host.toml's infra.key may have changed since install.
     if std::path::Path::new("/dev/mapper/data").exists() {
         run(Command::new("/usr/lib/infra/boot").args(["luks", &format!("{src}/luks")]))?;
+        // infra.key=tpm: boot stage seals it to each root it stages (see pcr.rs). On the volume it
+        // opens, readable by root only, who can read the volume's key from the kernel anyway.
+        if cmdline("infra.key").as_deref() == Some("tpm") {
+            let luks = std::fs::read_to_string(format!("{src}/luks"))?;
+            write_private(format!("{STATE}/luks"), luks.lines().find_map(|l| l.strip_prefix("key ")).ok_or("the bundle has no LUKS key")?.as_bytes())?;
+        }
     }
     let boot_key = std::fs::read(format!("{src}/boot-identity"))?;
     let mut restage = vec![];
@@ -622,12 +634,14 @@ fn rekey(src: &str) -> Result<()> {
     if config.is_dir() {
         let mut files = vec![];
         crate::client::walk(&config, &mut |f| files.push(f.to_path_buf()))?;
+        // The cnc's user owns them (and the directories up to /data/infra/config).
         for f in files {
-            let dst = std::path::Path::new("/data/infra/config").join(f.strip_prefix(&config)?);
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dst.parent().unwrap())?;
-            write_private(&dst, &std::fs::read(&f)?)?;
+            let rel = f.strip_prefix(&config)?;
+            write_private(std::path::Path::new("/data/infra/config").join(rel), &std::fs::read(&f)?)?;
+            for p in rel.ancestors() {
+                std::os::unix::fs::lchown(std::path::Path::new("/data/infra/config").join(p), Some(1000), Some(1000))?;
+            }
         }
-        run(Command::new("chown").args(["-R", "1000:1000", "/data/infra/config"]))?;
     }
     for r in restage {
         restage_root(r, current)?;
@@ -651,7 +665,7 @@ fn restage_root(r: u32, current: u32) -> Result<()> {
 fn with_bundle<T>(dir: &str, mode: u32, limit: u64, f: impl FnOnce(&str, Option<Manifest>) -> Result<T>) -> Result<T> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::DirBuilder::new().mode(mode).create(dir)?;
-    let r = unpack(std::io::stdin().lock().take(limit), dir, true).and_then(|m| f(dir, m));
+    let r = unpack(std::io::stdin().lock().take(limit), dir, true, None).and_then(|m| f(dir, m));
     let _ = std::fs::remove_dir_all(dir);
     r
 }
@@ -675,37 +689,40 @@ pub fn local(args: &[String]) -> i32 {
         let _l = matches!(cmd, "plan" | "apply" | "boot" | "pull" | "reset" | "start" | "stop" | "restart" | "copy-bin" | "prune" | "regenerate" | "rekey").then(lock);
         match cmd {
             "status" => status().map(|_| true),
+            "pcrs" => crate::pcr::main(rest).map(|_| true),
             // 0711: rootless builds reach their own (owned) context directory inside.
             "plan" | "apply" => with_bundle(BUILD, 0o711, 4 << 30, |_, new| {
                 let new = new.ok_or("bundle has no manifest.json")?;
                 let secrets = format!("{BUILD}/secrets.toml");
                 let mut o = Opts { plan: cmd == "plan", build: flag("--build"), no_cache: flag("--no-cache"), recreate: flag("--recreate"), only };
                 if o.plan {
-                    return reconcile(&render_all(&new, &secrets)?, &o);
+                    return reconcile(&render_all(&new, &secrets)?.containers, &o);
                 }
                 // A partial apply only replaces the named declarations.
-                let mut stored = if o.only.is_empty() { Manifest { host: new.host.clone(), sources: vec![] } } else { load_manifest()? };
+                let mut stored = if o.only.is_empty() { Manifest::default() } else { load_manifest()? };
                 stored.host = new.host;
+                stored.notify = new.notify;
                 stored.sources.retain(|s| !o.only.contains(&s.name));
                 stored.sources.extend(new.sources.into_iter().filter(|s| o.only.is_empty() || o.only.contains(&s.name)));
                 // Render before storing anything: a broken declaration or secret changes nothing.
-                let containers = render_all(&stored, &secrets)?;
+                let d = render_all(&stored, &secrets)?;
                 save_manifest(&stored, &secrets)?;
-                store_desired(&containers)?;
-                o.only.retain(|n| containers.iter().any(|c| &c.name == n));
-                reconcile(&containers, &o)
+                store_desired(&d)?;
+                o.only.retain(|n| d.containers.iter().any(|c| &c.name == n));
+                reconcile(&d.containers, &o)
             }),
             "boot" => {
                 let _ = Command::new("/usr/lib/infra/boot").arg("commit").status();
-                let containers = desired()?;
-                store_desired(&containers)?;
-                reconcile(&containers, &Opts::default())
+                let _ = Command::new("/usr/lib/infra/boot").arg("calibrate").status();
+                let d = desired()?;
+                store_desired(&d)?;
+                reconcile(&d.containers, &Opts::default())
             }
             "pull" | "reset" => {
-                let m = desired()?;
+                let m = desired()?.containers;
                 let only: Vec<String> = only.iter().map(|n| find(&m, n).name.clone()).collect();
                 if cmd == "pull" {
-                    for c in m.iter().filter(|c| c.build.is_none() && c.notify.is_none() && (only.is_empty() || only.contains(&c.name))) {
+                    for c in m.iter().filter(|c| c.build.is_none() && (only.is_empty() || only.contains(&c.name))) {
                         ui::step(&ui::blue("↓"), &c.name, &c.image);
                         pull(c)?;
                     }
@@ -713,7 +730,7 @@ pub fn local(args: &[String]) -> i32 {
                 reconcile(&m, &Opts { recreate: cmd == "reset", only, ..Default::default() })
             }
             "start" | "stop" | "restart" => {
-                let m = desired()?;
+                let m = desired()?.containers;
                 for name in &only {
                     let c = find(&m, name);
                     let name = &c.name;
@@ -731,7 +748,7 @@ pub fn local(args: &[String]) -> i32 {
                 Ok(true)
             }
             "logs" | "attach" => {
-                let c = find(&desired()?, only.first().ok_or(format!("{cmd} needs a container"))?).clone();
+                let c = find(&desired()?.containers, only.first().ok_or(format!("{cmd} needs a container"))?).clone();
                 let mut p = podman(c.rootless);
                 p.arg(cmd);
                 if flag("-f") {
@@ -740,7 +757,7 @@ pub fn local(args: &[String]) -> i32 {
                 Err(p.arg(&c.name).exec().into())
             }
             "exec" | "cnc" => {
-                let m = desired()?;
+                let m = desired()?.containers;
                 let (c, argv, tty) = if cmd == "cnc" {
                     let c = m.iter().find(|c| !c.login.is_empty()).ok_or("this host has no cnc container")?;
                     (c, c.login.clone(), true)
@@ -798,11 +815,11 @@ pub fn local(args: &[String]) -> i32 {
             "watch" => watch(),
             // A test through each way the declaration sets.
             "notify" => {
-                let m = desired()?;
-                let n = notify_config(&m)?;
+                let d = desired()?;
+                let n = notify_config(&d)?;
                 let (title, text) = (format!("{}: test", hostname()), if rest.is_empty() { "test".to_string() } else { rest.join(" ") });
                 let mut ok = true;
-                for (what, r) in [("ntfy", n.get("ntfy").map(|u| crate::notify::ntfy(u, &title, &text))), ("email", n.contains_key("smtp").then(|| crate::notify::email(n, &title, &text)))] {
+                for (what, r) in [("ntfy", n.ntfy.as_ref().map(|u| crate::notify::ntfy(u, &title, &text))), ("email", n.email.as_ref().map(|e| crate::notify::email(e, &title, &text)))] {
                     match r {
                         Some(Ok(())) => println!("{} {what}: sent", ui::green("✔")),
                         Some(Err(e)) => {
@@ -814,9 +831,6 @@ pub fn local(args: &[String]) -> i32 {
                 }
                 Ok(ok)
             }
-            // The rootless podman API (/run/user/990/podman/podman.sock), kept running by init, for
-            // containers that read container stats (beszel-agent) and mount it.
-            "podman-service" => Err(podman(true).args(["system", "service", "--time=0"]).exec().into()),
             // Root-only tmpfs: these bundles carry keys.
             "regenerate" => with_bundle("/run/infra/regenerate", 0o700, 1 << 30, |src, _| {
                 let id = (roots()?.into_iter().max().unwrap_or(0) + 1).to_string();

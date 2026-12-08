@@ -1,0 +1,4 @@
+# Actual Budget (LAN :5006).
+image = "docker.io/actualbudget/actual-server:latest-alpine@sha256:a846c0e2696fb80ef7778def4997bdc906a85356148d4a38f62293b16d01b8bd"
+publish = ["5006:5006"]
+volume = ["actual-data:/data"]

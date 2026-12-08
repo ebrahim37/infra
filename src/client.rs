@@ -2,7 +2,7 @@
 use crate::spec::{relative, strings, Manifest, Source};
 use crate::secrets;
 use crate::net::{self, Request, Target};
-use crate::{die, read_trimmed, resolve, ui, Result};
+use crate::{die, read_trimmed, resolve, ui, At, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -55,9 +55,7 @@ fn addresses(repo: Option<&Repo>, host: &str) -> Result<Vec<String>> {
     match (repo.and_then(|r| r.host(host).ok()), known) {
         (Some(h), known) => {
             if known.as_ref() != Some(&h.address) {
-                let path = hosts_path(host);
-                std::fs::create_dir_all(path.parent().unwrap())?;
-                crate::host::write_private(path, format!("{}\n", h.address.join(" ")).as_bytes())?;
+                crate::host::write_private(hosts_path(host), format!("{}\n", h.address.join(" ")).as_bytes())?;
             }
             Ok(h.address)
         }
@@ -100,6 +98,8 @@ pub struct HostConfig {
     /// Kernel settings added to the root's /etc/sysctl.conf.
     #[serde(default)]
     pub sysctl: BTreeMap<String, toml::Value>,
+    /// Where `watch` sends alerts (see notify.rs); rendered by the host, like declarations.
+    pub notify: Option<crate::spec::Notify>,
 }
 
 /// The name of the declaration at `path` (<name>.cont.toml), if it is one.
@@ -124,9 +124,10 @@ impl Repo {
             .collect()
     }
 
+    /// <host>/host.toml, with what it includes (see with_includes).
     fn host(&self, name: &str) -> Result<HostConfig> {
         let path = self.root.join(name).join("host.toml");
-        Ok(toml::from_str(&std::fs::read_to_string(&path)?).map_err(|e| format!("{}: {e}", path.display()))?)
+        Ok(toml::Value::Table(with_includes(&path)?).try_into().at(path.display())?)
     }
 
     /// Container declarations for a host: every <name>.cont.toml under <host>/ (its other .toml
@@ -174,7 +175,7 @@ fn files(base: &Path) -> Result<Vec<(PathBuf, Vec<u8>, bool)>> {
     let mut paths = vec![];
     if base.is_dir() { walk(base, &mut |p| paths.push(p.to_path_buf()))? } else { paths.push(base.to_path_buf()) }
     paths.into_iter().map(|p| {
-        let data = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let data = std::fs::read(&p).at(p.display())?;
         let exec = std::fs::metadata(&p)?.permissions().mode() & 0o111 != 0;
         Ok((p, data, exec))
     }).collect()
@@ -197,11 +198,12 @@ fn append_dir(b: &mut Vec<u8>, prefix: &str, dir: &Path, mut digest: Option<&mut
     Ok(())
 }
 
-/// A declaration's table. `include = "file"` (or a list; relative to the declaration) takes the
-/// keys of shared pieces (other .toml files, or declarations) first, as if written in the declaration
-/// (its `./` and build paths are relative to the declaration too); the declaration's own keys
-/// replace included ones.
-pub fn declaration(path: &Path) -> Result<toml::Table> {
+/// A declaration's or host.toml's table. `include = "file"` (or a list; relative to the including
+/// file) takes the keys of shared pieces first, as if written in the including file (a
+/// declaration's `./` and build paths are relative to it too); its own keys, and later includes'
+/// keys, replace earlier ones, except lists (`volume`, `packages`, ...), which add up. Command
+/// lines (`cmd`, `entrypoint`, `login`) are replaced too.
+pub fn with_includes(path: &Path) -> Result<toml::Table> {
     let mut own = read_toml(path)?;
     let mut table = toml::Table::new();
     for f in own.remove("include").map(|v| strings(&v, "include")).transpose()?.unwrap_or_default() {
@@ -210,27 +212,40 @@ pub fn declaration(path: &Path) -> Result<toml::Table> {
         if t.contains_key("include") {
             return Err(format!("{}: an included file cannot include others", p.display()).into());
         }
-        table.extend(t);
+        merge(&mut table, t);
     }
-    table.extend(own);
+    merge(&mut table, own);
     Ok(table)
 }
 
+fn merge(table: &mut toml::Table, keys: toml::Table) {
+    use toml::Value::{Array, String};
+    for (k, v) in keys {
+        match (table.get_mut(&k), v) {
+            (Some(old @ (Array(_) | String(_))), v @ (Array(_) | String(_))) if (old.is_array() || v.is_array()) && !["cmd", "entrypoint", "login"].contains(&k.as_str()) => {
+                let list = |v: toml::Value| if let Array(a) = v { a } else { vec![v] };
+                *old = Array([list(old.clone()), list(v)].concat());
+            }
+            (_, v) => _ = table.insert(k, v),
+        }
+    }
+}
+
 pub fn read_toml(path: &Path) -> Result<toml::Table> {
-    Ok(std::fs::read_to_string(path)?.parse().map_err(|e| format!("{}: {e}", path.display()))?)
+    std::fs::read_to_string(path)?.parse().at(path.display())
 }
 
 /// Reads one declaration with the `./` files it uses (volumes, env files) and hashes its build
 /// context (with the `from` images), if any.
 fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     let dir = path.parent().unwrap();
-    let table = declaration(path)?;
+    let table = with_includes(path)?;
     let mut src = Source { name: name.into(), toml: toml::to_string(&table)?, ..Default::default() };
     for key in ["volume", "env-file"] {
         for spec in table.get(key).map(|v| strings(v, key)).transpose()?.unwrap_or_default() {
             let Some(rel) = relative(&spec)? else { continue };
             for (f, data, exec) in files(&dir.join(rel))? {
-                let text = String::from_utf8(data).map_err(|e| format!("{}: {e}", f.display()))?;
+                let text = String::from_utf8(data).at(f.display())?;
                 let rel = f.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
                 if exec {
                     src.exec.insert(rel.clone());
@@ -258,13 +273,13 @@ fn bundle(repo: &Repo, host: &str, contexts_for: &[String]) -> Result<Vec<u8>> {
     let mut b = vec![];
     let mut sources = vec![];
     for (name, path) in repo.declarations(host)? {
-        let (src, ctx) = source(&name, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (src, ctx) = source(&name, &path).at(&name)?;
         if let Some(ctx) = ctx.filter(|_| contexts_for.is_empty() || contexts_for.contains(&name)) {
             append(&mut b, &format!("{name}.ctx"), &ctx, 0o644);
         }
         sources.push(src);
     }
-    let manifest = Manifest { host: host.into(), sources };
+    let manifest = Manifest { host: host.into(), sources, notify: repo.host(host)?.notify };
     let text = std::fs::read_to_string(repo.root.join("secrets.toml"))?;
     secrets::check(&text)?;
     let portion = secrets::portion(&text, host)?;
@@ -287,7 +302,7 @@ fn arch_info(arch: &str) -> Result<(u8, &'static str)> {
 /// which needs no repo, leaves that check to the host).
 fn infra_bin(path: Option<&str>, arch: &str) -> Result<Option<Vec<u8>>> {
     let Some(path) = path else { return Ok(None) };
-    let bin = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let bin = std::fs::read(path).at(path)?;
     let (machine, _) = arch_info(arch)?;
     if !bin.starts_with(b"\x7fELF") || bin.get(18) != Some(&machine) {
         return Err(format!("{path} is not an {arch} executable").into());
@@ -382,9 +397,12 @@ fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str
     Ok(b)
 }
 
-/// `host`, or with `boot` its initramfs (infra.key=remote), for client key `key`.
+/// `host`, or with `boot` its initramfs (infra.key=remote or tpm), for client key `key`.
 fn target(repo: Option<&Repo>, host: &str, key: &str, boot: bool) -> Result<Target> {
-    Ok(Target { addresses: addresses(repo, host)?, keys: host_keys(key, host, boot)?, relays: relays() })
+    let keys = host_keys(key, host, boot)?;
+    // Before install's first sync, the host and its initramfs hold the same (install) key.
+    let initramfs = if boot { vec![] } else { host_keys(key, host, true)?.into_iter().filter(|k| !keys.contains(k)).collect() };
+    Ok(Target { addresses: addresses(repo, host)?, keys, boot: initramfs, relays: relays() })
 }
 
 fn remote(repo: Option<&Repo>, host: &str, argv: Vec<String>, input: Option<Vec<u8>>, tty: bool) -> Result<i32> {
@@ -478,7 +496,7 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
         },
         "copy-bin" => {
             let [path] = words.as_slice() else { die("usage: infra <host> copy-bin <path>") };
-            remote(repo, host, local(&["copy-bin"]), Some(std::fs::read(path).map_err(|e| format!("{path}: {e}"))?), false)
+            remote(repo, host, local(&["copy-bin"]), Some(std::fs::read(path).at(path)?), false)
         }
         "regenerate" => {
             let code = remote(repo, host, local(&["regenerate"]), Some(os_bundle(repo_()?, host, bin()?, None)?), false)?;
@@ -502,7 +520,7 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
 
 fn cnc_name(repo: &Repo, host: &str) -> Result<String> {
     for (name, path) in repo.declarations(host)? {
-        if declaration(&path)?.contains_key("login") {
+        if with_includes(&path)?.contains_key("login") {
             return Ok(name);
         }
     }
@@ -527,7 +545,7 @@ fn rekey(repo: Option<&Repo>, host: &str, sync: bool) -> Result<i32> {
         for h in repo.iter().flat_map(|r| r.hosts()) {
             addresses(repo, &h)?;
         }
-        let read = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
+        let read = |p: &str| std::fs::read(p).at(p);
         append(&mut b, "config/key", &read(&default_key_path())?, 0o600);
         append(&mut b, &format!("config/{RELAYS}"), relays().as_bytes(), 0o600);
         for h in known_hosts() {
@@ -682,7 +700,7 @@ fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
     std::fs::create_dir_all(work.join("src"))?;
     // Images hold the host key: out/ never goes into git.
     std::fs::write(repo.root.join("out/.gitignore"), "*\n")?;
-    crate::host::unpack(&os_bundle(repo, host, Some(bin), Some(&install_key))?[..], &work.join("src").to_string_lossy(), false)?;
+    crate::host::unpack(&os_bundle(repo, host, Some(bin), Some(&install_key))?[..], &work.join("src").to_string_lossy(), false, None)?;
     let (_, platform) = arch_info(&h.arch)?;
     let status = std::process::Command::new("podman")
         .args(["run", "--rm", "--platform", platform, "--security-opt", "label=disable"])
@@ -696,9 +714,7 @@ fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
         return Ok(1);
     }
     addresses(Some(repo), host)?;
-    let installing = installing_path(host);
-    std::fs::create_dir_all(installing.parent().unwrap())?;
-    crate::host::write_private(&installing, format!("{install_key}\n").as_bytes())?;
+    crate::host::write_private(installing_path(host), format!("{install_key}\n").as_bytes())?;
     println!("{} {}", ui::green("✔ built"), work.join("disk.img").display());
     println!("  its install key is new (older images of {host} no longer work) and accepted by this client only until the first {}", ui::bold(&format!("infra {host} sync")));
     Ok(0)

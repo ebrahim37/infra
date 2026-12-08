@@ -1,0 +1,4 @@
+# Caddy with Cloudflare DNS for certificates (the Caddyfiles' {$BASE_DOMAIN} and {env.CF_API_TOKEN}):
+# what vps1's caddy and homelab's stremio-proxy include.
+image = "ghcr.io/caddy-dns/cloudflare:v0.2.4@sha256:a875256c4a171d14cba5d8f727a9ad14ad42621997ce25565a9bc162d6cd8dfa"
+env = ["BASE_DOMAIN={{ shared.base_domain }}", "CF_API_TOKEN={{ shared.cloudflare_api_token }}"]

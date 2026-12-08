@@ -1,7 +1,7 @@
 // Declarations: the raw sources a client uploads, and their rendering into containers, which the
 // host does at every apply and boot with values from its encrypted secrets.toml (see secrets.rs).
 use crate::host::{FILES, SECRETS, VOLUMES};
-use crate::{ui, Result, STATE};
+use crate::{ui, At, Result, STATE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +22,16 @@ pub struct Source {
 pub struct Manifest {
     pub host: String,
     pub sources: Vec<Source>,
+    /// host.toml's `[notify]`, not rendered yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<Notify>,
+}
+
+/// What a host should run: its rendered containers and where its alerts go.
+#[derive(Serialize, Deserialize, Default)]
+pub struct Desired {
+    pub containers: Vec<Container>,
+    pub notify: Option<Notify>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -52,13 +62,27 @@ pub struct Container {
     // New fields are left out while unset: the serialized container is its revision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub build_args: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notify: Option<Notify>,
 }
 
-/// A notify declaration's rendered `[notify]` table (see notify.rs).
-pub type Notify = BTreeMap<String, String>;
-const EMAIL: [&str; 5] = ["smtp", "smtp-user", "smtp-password", "from", "to"];
+/// host.toml's `[notify]` table (see notify.rs): ntfy, email or both.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Notify {
+    pub ntfy: Option<String>,
+    pub email: Option<Email>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Email {
+    /// smtps://host[:port]
+    pub smtp: String,
+    pub user: String,
+    pub password: String,
+    /// May be "Name <address>".
+    pub from: String,
+    pub to: String,
+}
 
 pub fn strings(v: &toml::Value, key: &str) -> Result<Vec<String>> {
     match v {
@@ -120,7 +144,7 @@ fn repo_files(c: &mut Container, src: &Source, spec: &str, vars: &Value) -> Resu
     let (mut out, mut secret) = (vec![], false);
     for (path, text) in src.files.iter().filter(|(p, _)| *p == rel || p.starts_with(&format!("{rel}/"))) {
         let mut s = false;
-        out.push(File { path: path.clone(), data: render(text, vars, &mut s).map_err(|e| format!("{path}: {e}"))?, secret: false, exec: src.exec.contains(path) });
+        out.push(File { path: path.clone(), data: render(text, vars, &mut s).at(path)?, secret: false, exec: src.exec.contains(path) });
         secret |= s;
     }
     if out.is_empty() {
@@ -148,7 +172,7 @@ fn table(text: &str, host: &str) -> Result<Value> {
 
 /// Decrypts secrets.toml with the host's secrets key.
 fn vars(secrets: &str, host: &str) -> Result<Value> {
-    let key = std::fs::read_to_string(format!("{STATE}/secrets-key")).map_err(|e| format!("{STATE}/secrets-key: {e} (it comes with sync, regenerate and rotate)"))?;
+    let key = std::fs::read_to_string(format!("{STATE}/secrets-key")).at(format!("{STATE}/secrets-key (it comes with sync, regenerate and rotate)"))?;
     let text = std::fs::read_to_string(secrets)?;
     crate::secrets::check(&text)?;
     table(&crate::secrets::decrypt(&text, key.trim())?, host)
@@ -160,9 +184,13 @@ fn is_var(inner: &str) -> bool {
     inner.contains('.') && !inner.starts_with('.') && inner.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
 }
 
-/// The value of `section.key`; `x` refers to the encrypted `enc_x` (unless there is a plain `x`),
-/// and using one marks the result as secret. An unknown section or key is an error.
+/// The value of `section.key`, from [shared] or the host's own section; `x` refers to the encrypted
+/// `enc_x` (unless there is a plain `x`), and using one marks the result as secret. An unknown
+/// section or key is an error.
 fn lookup(inner: &str, vars: &Value, secret: &mut bool) -> Result<String> {
+    if ![Some("shared"), Some("host"), vars["host"]["hostname"].as_str()].contains(&inner.split('.').next()) {
+        return Err(format!("{inner}: a host may use only [shared]'s values and its own section's").into());
+    }
     let (path, last) = inner.rsplit_once('.').unwrap_or(("", inner));
     let section = path.split('.').fold(Some(vars), |v, k| v.and_then(|v| v.get(k)));
     let value = section.and_then(|s| {
@@ -202,8 +230,13 @@ fn render(text: &str, vars: &Value, secret: &mut bool) -> Result<String> {
 /// infra does not know are podman flags.
 fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
     let name = src.name.as_str();
+    // Names and paths become host paths written as root (see host::write_files).
+    if !valid_name(name) || !src.files.keys().all(|p| clean(p)) {
+        return Err(format!("{name}: bad container name or file path").into());
+    }
     let table: toml::Table = toml::from_str(&src.toml)?;
-    let mut c = Container { name: name.into(), build: src.build.clone(), ..Default::default() };
+    // Rootless unless `rootless = false`.
+    let mut c = Container { name: name.into(), build: src.build.clone(), rootless: true, ..Default::default() };
     let (mut secret, mut env_secret) = (false, false);
     let mut r = |s: &str| render(s, vars, &mut secret);
     for (key, value) in &table {
@@ -216,22 +249,9 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
                     c.build_args.push(format!("{arg}={}", image.as_str().ok_or("from: expected image references")?));
                 }
             }
+            // The build's extra packages, as one build argument for its Containerfile.
+            "packages" => c.build_args.push(format!("PACKAGES={}", list()?.join(" "))),
             "check-updates" => _ = value.as_bool().map(|_| "").or(value.as_str().filter(|s| *s == "digest")).ok_or("check-updates: expected true, false or \"digest\"")?,
-            "notify" => {
-                let mut n = Notify::new();
-                for (k, v) in value.as_table().ok_or("notify: expected a table")? {
-                    if k != "ntfy" && !EMAIL.contains(&k.as_str()) {
-                        return Err(format!("notify: unknown key {k}").into());
-                    }
-                    n.insert(k.clone(), render(v.as_str().ok_or(format!("notify.{k}: expected a string"))?, vars, &mut false)?);
-                }
-                match EMAIL.iter().filter(|k| n.contains_key(**k)).count() {
-                    0 if n.contains_key("ntfy") => {}
-                    5 => {}
-                    _ => return Err("notify: set ntfy, smtp (with smtp-user, smtp-password, from and to), or both".into()),
-                }
-                c.notify = Some(n);
-            }
             "rootless" => c.rootless = value.as_bool().ok_or("rootless: expected a bool")?,
             "file-owner" => c.file_owner = Some(value.as_integer().and_then(|i| u32::try_from(i).ok()).filter(|u| *u != u32::MAX).ok_or("file-owner: expected a uid")?),
             "after" => c.after = list()?,
@@ -298,37 +318,55 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             }
         }
     }
-    if c.notify.is_some() {
-        return if table.len() == 1 { Ok((c, false)) } else { Err(format!("{name}: a notify declaration holds only [notify]").into()) };
-    }
     match (c.image.is_empty(), c.build.is_some()) {
         (true, true) => c.image = format!("localhost/{name}:latest"),
         (false, false) => {}
         _ => return Err(format!("{name}: set exactly one of image or build").into()),
     }
     if !c.build_args.is_empty() && c.build.is_none() {
-        return Err(format!("{name}: from needs build").into());
+        return Err(format!("{name}: from and packages need build").into());
     }
     Ok((c, secret || env_secret))
 }
 
 /// Renders every declaration; errors name the declaration they come from.
 fn containers(m: &Manifest, vars: &Value) -> Result<Vec<(Container, bool)>> {
-    let rendered: Vec<_> = m.sources.iter().map(|s| container(s, vars).map_err(|e| format!("{}: {e}", s.name).into())).collect::<Result<_>>()?;
+    let rendered: Vec<_> = m.sources.iter().map(|s| container(s, vars).at(&s.name)).collect::<Result<_>>()?;
     validate(&rendered.iter().map(|r| r.0.clone()).collect::<Vec<_>>())?;
     Ok(rendered)
 }
 
+/// host.toml's `[notify]`, rendered.
+fn notify(m: &Manifest, vars: &Value) -> Result<Option<Notify>> {
+    let Some(raw) = &m.notify else { return Ok(None) };
+    let r = |k: &str, v: &str| render(v, vars, &mut false).at(format!("notify.{k}"));
+    let email = |e: &Email| Ok::<_, crate::Error>(Email {
+        smtp: r("email.smtp", &e.smtp)?,
+        user: r("email.user", &e.user)?,
+        password: r("email.password", &e.password)?,
+        from: r("email.from", &e.from)?,
+        to: r("email.to", &e.to)?,
+    });
+    let n = Notify { ntfy: raw.ntfy.as_deref().map(|u| r("ntfy", u)).transpose()?, email: raw.email.as_ref().map(email).transpose()? };
+    if n.ntfy.is_none() && n.email.is_none() {
+        return Err("notify: set ntfy, [notify.email] or both".into());
+    }
+    Ok(Some(n))
+}
+
 /// Host side: renders the declarations with the decrypted values of the secrets.toml at `secrets`.
-pub fn render_all(m: &Manifest, secrets: &str) -> Result<Vec<Container>> {
-    Ok(containers(m, &vars(secrets, &m.host)?)?.into_iter().map(|r| r.0).collect())
+pub fn render_all(m: &Manifest, secrets: &str) -> Result<Desired> {
+    let vars = vars(secrets, &m.host)?;
+    Ok(Desired { containers: containers(m, &vars)?.into_iter().map(|r| r.0).collect(), notify: notify(m, &vars)? })
 }
 
 /// Client side, before anything is uploaded: renders the declarations with the still encrypted
 /// values of the host's portion of secrets.toml (`text`), which catches what the host would
 /// refuse, such as undefined variables, without decrypting anything.
 pub fn check(m: &Manifest, text: &str) -> Result<()> {
-    for (c, secret) in containers(m, &table(text, &m.host)?)? {
+    let vars = table(text, &m.host)?;
+    notify(m, &vars)?;
+    for (c, secret) in containers(m, &vars)? {
         if secret {
             eprintln!("{} {}: secret values in flags/env end up in podman's container metadata; prefer `secret = [...]`", ui::yellow("warning:"), c.name);
         }
@@ -344,9 +382,6 @@ pub fn validate(containers: &[Container]) -> Result<Vec<&Container>> {
     }
     if containers.iter().filter(|c| !c.login.is_empty()).count() > 1 {
         return Err("only one cnc container (with `login`) is allowed per host".into());
-    }
-    if containers.iter().filter(|c| c.notify.is_some()).count() > 1 {
-        return Err("only one notify declaration is allowed per host".into());
     }
     let mut order = vec![];
     let mut state = BTreeMap::new(); // 1 = visiting, 2 = done

@@ -1,5 +1,5 @@
 ---
-server_url: https://headscale.{{ vps1.base_domain }}
+server_url: https://headscale.{{ shared.base_domain }}
 listen_addr: 0.0.0.0:8080
 trusted_proxies: [ {{ vps1.public_ipv4 }}/32, 169.254.1.2/32 ]
 
@@ -59,13 +59,13 @@ dns:
   base_domain: {{ vps1.headscale_domain }}
   override_local_dns: true
   nameservers:
-    global: ['{{ vps1.tailnet_ipv4 }}']
+    global: ['100.64.0.1']  # vps1's tailnet address (blocky)
     split: {}
-  search_domains: [ '{{ vps1.base_domain }}' ]
+  search_domains: [ '{{ shared.base_domain }}' ]
   extra_records_path: "/etc/headscale/dns_records.json"
 
 oidc:
-  issuer: "https://auth.{{ vps1.base_domain }}"
+  issuer: "https://auth.{{ shared.base_domain }}"
   client_id: "{{ vps1.headscale_oidc_client_id }}"
   client_secret: "{{ vps1.headscale_oidc_client_secret }}"
   pkce:

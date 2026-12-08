@@ -32,7 +32,7 @@ fn pins(repo: &Repo) -> Result<Vec<Pin>> {
     for f in files {
         let t = crate::client::read_toml(&f)?;
         // The images written in this file, with the check-updates its includes may set.
-        let digest_only = match crate::client::declaration(&f)?.get("check-updates") {
+        let digest_only = match crate::client::with_includes(&f)?.get("check-updates") {
             Some(toml::Value::Boolean(false)) => continue,
             Some(v) => v.as_str() == Some("digest"),
             None => false,

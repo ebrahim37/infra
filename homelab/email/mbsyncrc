@@ -1,0 +1,80 @@
+IMAPAccount gmail-main
+Host imap.gmail.com
+Port 993
+User {{ homelab.main_email }}
+PassCmd "cat /run/secrets/gmail_main"
+TLSType IMAPS
+CertificateFile /etc/ssl/certs/ca-certificates.crt
+
+IMAPStore gmail-main-remote
+Account gmail-main
+
+MaildirStore gmail-main-local
+Path "/mail/gmail main/"
+Inbox "/mail/gmail main/INBOX"
+SubFolders Verbatim
+MaxSize 0
+
+Channel gmail-main
+Far :gmail-main-remote:
+Near :gmail-main-local:
+Patterns INBOX *
+Sync Full
+Create Both
+Expunge Both
+CopyArrivalDate yes
+SyncState *
+
+IMAPAccount gmail-qa
+Host imap.gmail.com
+Port 993
+User {{ homelab.qa_email }}
+PassCmd "cat /run/secrets/gmail_qa"
+TLSType IMAPS
+CertificateFile /etc/ssl/certs/ca-certificates.crt
+
+IMAPStore gmail-qa-remote
+Account gmail-qa
+
+MaildirStore gmail-qa-local
+Path "/mail/gmail qa/"
+Inbox "/mail/gmail qa/INBOX"
+SubFolders Verbatim
+MaxSize 0
+
+Channel gmail-qa
+Far :gmail-qa-remote:
+Near :gmail-qa-local:
+Patterns INBOX *
+Sync Full
+Create Both
+Expunge Both
+CopyArrivalDate yes
+SyncState *
+
+IMAPAccount icloud
+Host imap.mail.me.com
+Port 993
+User {{ homelab.icloud_email }}
+PassCmd "cat /run/secrets/icloud"
+TLSType IMAPS
+CertificateFile /etc/ssl/certs/ca-certificates.crt
+
+IMAPStore icloud-remote
+Account icloud
+
+MaildirStore icloud-local
+Path /mail/icloud/
+Inbox /mail/icloud/INBOX
+SubFolders Verbatim
+MaxSize 0
+
+Channel icloud
+Far :icloud-remote:
+Near :icloud-local:
+Patterns INBOX *
+Sync Full
+Create Both
+Expunge Both
+CopyArrivalDate yes
+SyncState *

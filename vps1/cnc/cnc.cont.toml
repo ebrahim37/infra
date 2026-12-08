@@ -1,6 +1,3 @@
-# vps1's cnc: Arch Linux with systemd as init (the rest is shared/cnc/cnc.toml). Its /data also holds
-# ~/projs, which the projs containers run.
-include = "../../shared/cnc/cnc.toml"
+# vps1's cnc (Arch). Its /data also holds ~/projs, which the projs containers run.
+include = ["../../shared/cnc/cnc.toml", "../../shared/cnc/arch.toml"]
 build = ["../../shared/cnc/common", "../../shared/cnc/arch", "image"]
-from = { BASE = "docker.io/library/archlinux:base@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7" }
-systemd = "always"

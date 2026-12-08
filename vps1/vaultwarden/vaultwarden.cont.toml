@@ -1,9 +1,8 @@
-# Password manager (vaultwarden.{{ vps1.base_domain }}); mail through the shared SMTP (Resend).
+# Password manager (vaultwarden.{{ shared.base_domain }}); mail through the shared SMTP (Resend).
 image = "docker.io/vaultwarden/server:alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191"
-rootless = true
 publish = ["127.0.0.1:62297:80"]
 env = [
-    "DOMAIN=https://vaultwarden.{{ vps1.base_domain }}",
+    "DOMAIN=https://vaultwarden.{{ shared.base_domain }}",
     "ADMIN_TOKEN={{ vps1.vaultwarden_admin_token }}",
     "SMTP_HOST={{ shared.smtp_host }}",
     "SMTP_PORT=465",

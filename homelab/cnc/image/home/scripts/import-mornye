@@ -1,0 +1,14 @@
+#!/bin/sh
+# Moves Mornye's downloads into Navidrome's library, with ReplayGain tags. Both volumes belong to
+# the rootless user (uid 990), hence sudo; what lands in the library is 990's again.
+set -eu
+inbox=/volumes/mornye-downloads
+library=/volumes/navidrome-music/library
+if ! sudo find "$inbox" -type f -print -quit | grep -q .; then
+	echo "Mornye inbox is empty; nothing to import."
+	exit 0
+fi
+sudo install -d -o 990 -g 990 "$library"
+sudo rsgain easy "$inbox"
+sudo rsync -a --chown=990:990 --remove-source-files "$inbox/" "$library/"
+sudo find "$inbox" -mindepth 1 -depth -type d -empty -delete

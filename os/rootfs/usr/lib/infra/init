@@ -47,15 +47,37 @@ own_key() {
 	/usr/lib/infra/boot own-key | grep -v "^0*\$"
 }
 
+# infra.key=tpm: `tpm seal|unseal <name> [<pcrs>]` (see boot tpm) on BOOT's r<root>/<name>.*: the
+# LUKS key (tpm) sealed to this boot's firmware, Secure Boot state, boot loader and kernel,
+# initramfs and kernel command line (PCRs 0, 4, 7, 9, 12); the boot key (boot), sealed by boot stage.
+pcrs=sha256:0,4,7,9,12
+tpm() {
+	wait_for test -e /dev/tpm0 || return 1
+	mount -t vfat "$(findfs "UUID=$bootid")" /boot || return 1
+	/usr/lib/infra/boot tpm "$1" "/boot/r$root" "$2" ${3:-}
+	r=$?
+	umount /boot
+	return $r
+}
+
 # Opens LUKS volume $1 as /dev/mapper/data (formatting it first with $2 = format) through
 # /usr/lib/infra/unlock: with the disk's own key, or for infra.key=remote with the key that
-# `infra <host> unlock` sends to infra, run with the boot key (unencrypted on BOOT: it only proves
-# which host is asking). A remote key may be retried; a local one is what it is.
+# `infra <host> unlock` sends to infra, run with the boot key (unencrypted on BOOT, except in a tpm
+# host's TPM: it only proves which host is asking). A remote key may be retried; a local one is
+# what it is. infra.key=tpm is remote with the key sealed by the TPM (except at install: the
+# command line changes after it).
 open_data() {
 	mkdir -p /run/unlock
 	echo "$1" > /run/unlock/dev
 	[ -z "${2:-}" ] || touch /run/unlock/format
-	if [ "$key" != remote ]; then
+	if [ "$key" = tpm ] && [ -z "$install" ]; then
+		if tpm unseal tpm $pcrs 2>/dev/null | /usr/lib/infra/unlock; then
+			tpm_done
+			return
+		fi
+		echo "infra: the TPM did not unlock $1 (a new root, firmware or client key?); the next unlock gets sealed"
+		touch /run/unlock/seal
+	elif [ "$key" != remote ] && [ "$key" != tpm ]; then
 		own_key | /usr/lib/infra/unlock && return
 		[ -z "${2:-}" ] || fail "cannot format $1"
 		echo "infra: automatic unlock failed"
@@ -68,7 +90,13 @@ open_data() {
 	# never who is at the other end of a connection (see the README's Security model).
 	(until ntpd -n -q -p time.cloudflare.com -p nts.netnod.se >/dev/null 2>&1; do sleep 5; done) &
 	ntp=$!
-	/usr/lib/infra/bin/infra daemon /etc/infra/boot-identity </dev/null &
+	# A tpm host's boot key is in its TPM, except in an install image's initramfs (the install key).
+	id=/etc/infra/boot-identity
+	if [ ! -e $id ]; then
+		id=/run/unlock/boot-identity
+		(umask 077; tpm unseal boot > $id) || fail "the TPM did not give the boot key"
+	fi
+	/usr/lib/infra/bin/infra daemon $id </dev/null &
 	echo "infra: waiting for \`infra <host> unlock\`"
 	while [ ! -e /dev/mapper/data ]; do sleep 1; done
 	# Lets unlock's answer reach the client; the root starts its own daemon, network and time.
@@ -76,6 +104,16 @@ open_data() {
 	kill $ntp 2>/dev/null
 	killall infra udhcpc ntpd 2>/dev/null
 	for dev in /sys/class/net/e*; do ip addr flush dev "${dev##*/}"; ip link set "${dev##*/}" down; done
+	if [ -e /run/unlock/key ]; then
+		tpm seal tpm $pcrs < /run/unlock/key && echo "infra: the TPM sealed the key for this root's next boots"
+		rm /run/unlock/key
+		tpm_done
+	fi
+}
+
+# Changes PCR 9, so that nothing after the initramfs (the root) can unseal the key.
+tpm_done() {
+	TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2 pcrextend 9:sha256=$(printf %064d 0) || echo "infra: cannot extend PCR 9"
 }
 
 modprobe -a -q dm-crypt ext4 usb-storage uas sd_mod qemu_fw_cfg
@@ -93,7 +131,7 @@ if [ -n "$install" ]; then
 		vcmailbox 0x00038081 40 40 0 8 $(echo "$k" | sed 's/......../0x& /g') >/dev/null || fail "OTP write failed"
 		[ "$(own_key)" = "$k" ] || fail "OTP readback mismatch"
 	fi
-	[ -z "$key" ] || [ "$key" = remote ] || own_key >/dev/null || fail "no key from infra.key=$key"
+	[ -z "$key" ] || [ "$key" = remote ] || [ "$key" = tpm ] || own_key >/dev/null || fail "no key from infra.key=$key"
 	echo "infra: creating the data partition on $disk"
 	echo 'type=83' | sfdisk -q --append "$disk" || fail "partitioning failed"
 	part=$(wait_for partition2 "$disk") || fail "the new partition did not appear"

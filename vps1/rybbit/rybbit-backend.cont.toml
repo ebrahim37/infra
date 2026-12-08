@@ -1,4 +1,4 @@
-# Rybbit analytics API (heartbeat.{{ vps1.base_domain }}/api).
+# Rybbit analytics API (heartbeat.{{ shared.base_domain }}/api).
 include = "health.toml"
 image = "ghcr.io/rybbit-io/rybbit-backend:v2.9.3@sha256:2e87bf8be399da2cb5dede1c6edc746abd59472f89e88dc36cc28656875f24a9"
 after = ["rybbit-clickhouse", "rybbit-postgres", "rybbit-redis"]

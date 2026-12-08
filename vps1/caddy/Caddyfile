@@ -32,10 +32,10 @@ http://headscale.{$BASE_DOMAIN} {
 	}
 
 	@pc-pub host pc-pub.{$BASE_DOMAIN}
-	reverse_proxy @pc-pub 100.64.0.3:3390
+	reverse_proxy @pc-pub 100.64.0.3:3390 # pc
 
 	@mba-pub host mba-pub.{$BASE_DOMAIN}
-	reverse_proxy @mba-pub 100.64.0.4:3390
+	reverse_proxy @mba-pub 100.64.0.4:3390 # mba
 
 	@tinyauth host tinyauth.{$BASE_DOMAIN}
 	reverse_proxy @tinyauth 169.254.1.3:19491
@@ -54,8 +54,6 @@ http://headscale.{$BASE_DOMAIN} {
 
 	@cf host cf-api.{$BASE_DOMAIN}
 	import protected @cf 169.254.1.3:20177
-	@cf-front host cf-front.{$BASE_DOMAIN}
-	reverse_proxy @cf-front 169.254.1.3:3390
 
 	@cash host cash-api.{$BASE_DOMAIN}
 	@cash_book1_bypass {
@@ -77,8 +75,6 @@ http://headscale.{$BASE_DOMAIN} {
 			reverse_proxy 169.254.1.3:20077
 		}
 	}
-	@cash-front host cash-front.{$BASE_DOMAIN}
-	reverse_proxy @cash-front 169.254.1.3:3390
 
 	@vaultwarden host vaultwarden.{$BASE_DOMAIN}
 	reverse_proxy @vaultwarden 169.254.1.3:62297 {
@@ -98,7 +94,7 @@ http://headscale.{$BASE_DOMAIN} {
 		host ntfy-watch.{$BASE_DOMAIN}
 		header auth {env.NTFY_WATCH_AUTH_TOKEN}
 	}
-	reverse_proxy @ntfy-watch 100.64.0.1:2586 {
+	reverse_proxy @ntfy-watch 100.64.0.1:2586 { # vps1
 		header_up -auth
 		flush_interval -1 # stream each message as ntfy writes it
 	}
@@ -107,12 +103,9 @@ http://headscale.{$BASE_DOMAIN} {
 		host navidrome-watch.{$BASE_DOMAIN}
 		header auth {env.NAVIDROME_WATCH_TOKEN}
 	}
-	reverse_proxy @navidrome-watch 100.64.0.2:4533 {
+	reverse_proxy @navidrome-watch 100.64.0.2:4533 { # homelab
 		header_up -auth
 	}
-
-	@beszel host beszel.{$BASE_DOMAIN}
-	reverse_proxy @beszel 169.254.1.3:58090
 
 	@hs host headscale.{$BASE_DOMAIN}
 	route @hs {

@@ -1,0 +1,8 @@
+# Stremio's streaming server (stremio.aio.{{ shared.base_domain }}, through stremio-proxy), with the
+# iGPU for transcoding: `pre` gives the rootless user's group the render nodes (root-only otherwise).
+image = "docker.io/stremio/server:latest@sha256:23890ff94d00e1bee333e00518455419be38fd5c7bd3c653cd8b9b4cb146562d"
+publish = ["11470:11470"]
+device = ["/dev/dri"]
+pre = [["sh", "-c", "chgrp infra /dev/dri/renderD* && chmod 0660 /dev/dri/renderD*"]]
+env = ["NO_CORS=1"]
+volume = ["stremio-server-data:/root/.stremio-server"]

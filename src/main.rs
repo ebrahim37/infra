@@ -3,6 +3,7 @@ mod host;
 mod http;
 mod net;
 mod notify;
+mod pcr;
 mod secrets;
 mod spec;
 mod update;
@@ -29,7 +30,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("copy-bin", "replace the host's infra binary (its daemon restarts; packages change only with regenerate) <path>"),
     ("reboot", "reboot the host (into a newly regenerated root, if one is staged)"),
     ("prune", "remove unused images and build cache"),
-    ("notify", "send a test alert through each of ntfy and email the host's notify declaration sets [text]"),
+    ("notify", "send a test alert through each of ntfy and email host.toml's [notify] sets [text]"),
     ("regenerate", "build a fresh root from the repo, activated by the next reboot [--infra-bin <path>]"),
     ("install", "build an installer disk image locally [--infra-bin <path>]"),
     ("unlock", "send the LUKS key (derived from the client key) to a host waiting in its initramfs"),
@@ -63,6 +64,17 @@ pub mod ui {
     }
     pub fn step(icon: &str, name: &str, msg: &str) {
         println!("  {icon} {:<22} {msg}", bold(name));
+    }
+}
+
+/// Errors that say what they are about: `.at(path)` makes "path: error".
+pub trait At<T> {
+    fn at(self, what: impl std::fmt::Display) -> Result<T>;
+}
+
+impl<T, E: std::fmt::Display> At<T> for std::result::Result<T, E> {
+    fn at(self, what: impl std::fmt::Display) -> Result<T> {
+        self.map_err(|e| format!("{what}: {e}").into())
     }
 }
 
@@ -118,9 +130,6 @@ fn main() {
                 die(&format!("{path} already exists"));
             }
             let (key, public) = net::keygen();
-            if let Some(dir) = std::path::Path::new(&path).parent() {
-                std::fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
-            }
             host::write_private(&path, format!("{key}\n").as_bytes()).unwrap_or_else(|e| die(&e.to_string()));
             println!("{} {path}\n{public}", ui::green("✔ wrote"));
             0

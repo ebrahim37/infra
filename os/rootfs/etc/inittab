@@ -5,6 +5,5 @@
 ::respawn:/bin/sh -c 'exec /usr/bin/infra daemon 2>&1 | tee /dev/console | /usr/bin/logger -t infra'
 # Restarts containers that stopped by themselves and sends alerts (`infra local watch`).
 ::respawn:/bin/sh -c 'exec /usr/bin/infra local watch 2>&1 | /usr/bin/logger -t infra-watch'
-::respawn:/bin/sh -c 'exec /usr/bin/infra local podman-service 2>&1 | /usr/bin/logger -t podman-service'
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/etc/infra/rc stop

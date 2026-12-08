@@ -1,6 +1,6 @@
 import { hostname as getHostname } from "node:os";
 
-const DEFAULT_NTFY_URL = "http://100.64.0.1:2586/omp";
+const DEFAULT_NTFY_URL = "http://100.64.0.1:2586/omp"; // ntfy on vps1
 const REQUEST_TIMEOUT_MS = 5_000;
 
 function projectName(cwd) {

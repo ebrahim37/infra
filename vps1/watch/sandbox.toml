@@ -1,7 +1,6 @@
 # What the watch declarations include: rootless, as uid 1000 (keep-id, so watch-mapcache stays the
 # cnc user's), no capabilities and a read-only root. Their tags stay put (OSRM's routing graphs must
 # match the image that built them): only digests move.
-rootless = true
 check-updates = "digest"
 userns = "keep-id:uid=1000,gid=1000"
 user = "1000:1000"

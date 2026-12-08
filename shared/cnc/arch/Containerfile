@@ -62,6 +62,10 @@ RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
 	&& su - ebrahim -c '~/scripts/ya -Yc --noconfirm && ~/scripts/ya -Scc --noconfirm' \
 	&& su - ebrahim -c 'PNPM_HOME=/home/ebrahim/.local/share/pnpm PATH=/home/ebrahim/.local/share/pnpm/bin:/usr/bin pnpm add --global --allow-build=@anthropic-ai/claude-code @openai/codex @anthropic-ai/claude-code http-server'
 
+# The host's own packages (its declaration's `packages`), from the repos or the AUR.
+ARG PACKAGES
+RUN [ -z "$PACKAGES" ] || su - ebrahim -c "~/scripts/ya -S --noconfirm --needed $PACKAGES && ~/scripts/ya -Yc --noconfirm && ~/scripts/ya -Scc --noconfirm"
+
 # UNPINNED: omp is the latest GitHub release, with no checksum. This container holds the client
 # key, so whoever controls those releases controls every host.
 RUN curl -fsSL --retry 3 --retry-all-errors \

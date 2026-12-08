@@ -1,9 +1,0 @@
-# Reports to Beszel on vps1; listens only on the tailnet address, so it waits for tailscale-client
-# to be healthy (have it).
-image = "docker.io/henrygd/beszel-agent:0.21.2-alpine@sha256:2ea69d4c9a6690d07368d50762cf606281d96b447cdd411855c87ff4027465d9"
-after = ["tailscale-client"]
-network = "host"
-device = ["/dev/sda"]
-cap-add = ["SYS_RAWIO"]
-volume = ["beszel-agent-data:/var/lib/beszel-agent"]
-env = ["LISTEN={{ host.tailnet_ipv4 }}:45876", "KEY={{ vps1.beszel_ssh_public_key }}"]

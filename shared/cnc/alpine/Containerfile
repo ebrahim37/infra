@@ -11,7 +11,6 @@ RUN apk add --no-cache \
 		clang-extra-tools \
 		curl \
 		eza \
-		exfatprogs \
 		git \
 		iproute2 \
 		less \
@@ -34,7 +33,6 @@ RUN apk add --no-cache \
 		tmux \
 		unzip \
 		waypipe \
-		wipefs \
 		vim \
 		xauth
 
@@ -88,6 +86,10 @@ COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
 COPY --chown=ebrahim:ebrahim scripts/ /home/ebrahim/scripts/
 # UNPINNED: the latest npm versions of codex and http-server (and their dependencies).
 RUN su - ebrahim -c 'PNPM_HOME=/home/ebrahim/.local/share/pnpm PATH=/home/ebrahim/.local/share/pnpm/bin:/usr/local/bin:/usr/bin:/bin pnpm add --global @openai/codex http-server'
+
+# The host's own packages (its declaration's `packages`).
+ARG PACKAGES
+RUN [ -z "$PACKAGES" ] || apk add --no-cache $PACKAGES
 
 # The host's infra binary, from a directory mount (a file mount would miss upgrades).
 RUN ln -s /opt/infra/infra /usr/local/bin/infra

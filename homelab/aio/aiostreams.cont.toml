@@ -1,0 +1,14 @@
+# AIOStreams (aiostreams.aio.{{ shared.base_domain }}, through stremio-proxy).
+image = "docker.io/viren070/aiostreams:latest@sha256:1b90bc2fda70f365dff2ce98fc311a24708cca9841efe09aefe309cd4da1fb2c"
+publish = ["3000:3000"]
+env = [
+    "ADDON_ID=aiostreams.ebrahim.local",
+    "BASE_URL=https://aiostreams.aio.{{ shared.base_domain }}",
+    "SECRET_KEY={{ homelab.aiostreams_secret_key }}",
+    'TEMPLATE_URLS=["https://git.tamtaro.de/complete.json"]',
+    "LOG_LEVEL=http",
+    "LOG_FORMAT=text",
+    "LOG_SENSITIVE_INFO=false",
+    "LOG_TIMEZONE=America/Toronto",
+]
+volume = ["aiostreams-data:/app/data"]

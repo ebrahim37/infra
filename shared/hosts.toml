@@ -1,0 +1,18 @@
+# What every host.toml includes.
+# ethtool: tailscale-client's `pre` (UDP GRO forwarding, for exit nodes and subnet routers).
+packages = ["ethtool"]
+
+# Where alerts go: `infra local watch` sends one when a container has been down or unhealthy for
+# 10 minutes, and again when it is back. infra sends them itself: to ntfy on vps1, and by email
+# when that fails (vps1 or the tailnet is down). Either may be left out. Email: smtps://host[:port]
+# (TLS from the start, 465 by default); from may be "Name <address>". The SMTP settings live in
+# secrets.toml [shared]. `infra <host> notify [text]` sends a test each way.
+[notify]
+ntfy = "http://100.64.0.1:2586/monitor"  # vps1's tailnet address
+
+[notify.email]
+smtp = "smtps://{{ shared.smtp_host }}"
+user = "{{ shared.smtp_username }}"
+password = "{{ shared.smtp_password }}"
+from = "{{ shared.smtp_from }}"
+to = "{{ shared.notify_email }}"
