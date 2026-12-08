@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One declaration as found in the repo: its TOML text and the `./` files it uses (the
-/// executable ones also in `exec`).
+/// One declaration as found in the repo: its table (includes merged in, see client::with_includes)
+/// and the `./` files it uses (the executable ones also in `exec`).
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Source {
     pub name: String,
-    pub toml: String,
+    pub table: toml::Table,
     pub files: BTreeMap<String, String>,
     #[serde(default)]
     pub exec: BTreeSet<String>,
@@ -234,12 +234,11 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
     if !valid_name(name) || !src.files.keys().all(|p| clean(p)) {
         return Err(format!("{name}: bad container name or file path").into());
     }
-    let table: toml::Table = toml::from_str(&src.toml)?;
     // Rootless unless `rootless = false`.
     let mut c = Container { name: name.into(), build: src.build.clone(), rootless: true, ..Default::default() };
     let (mut secret, mut env_secret) = (false, false);
     let mut r = |s: &str| render(s, vars, &mut secret);
-    for (key, value) in &table {
+    for (key, value) in &src.table {
         let mut list = || -> Result<Vec<String>> { strings(value, key)?.iter().map(|s| r(s)).collect() };
         match key.as_str() {
             "image" => c.image = r(value.as_str().ok_or("image: expected a string")?)?,
@@ -338,16 +337,19 @@ fn containers(m: &Manifest, vars: &Value) -> Result<Vec<(Container, bool)>> {
 
 /// host.toml's `[notify]`, rendered.
 fn notify(m: &Manifest, vars: &Value) -> Result<Option<Notify>> {
+    // Renders every string in it.
+    fn walk(v: &mut Value, path: &str, vars: &Value) -> Result<()> {
+        match v {
+            Value::String(s) => *s = render(s, vars, &mut false).at(path)?,
+            Value::Object(o) => o.iter_mut().try_for_each(|(k, v)| walk(v, &format!("{path}.{k}"), vars))?,
+            _ => {}
+        }
+        Ok(())
+    }
     let Some(raw) = &m.notify else { return Ok(None) };
-    let r = |k: &str, v: &str| render(v, vars, &mut false).at(format!("notify.{k}"));
-    let email = |e: &Email| Ok::<_, crate::Error>(Email {
-        smtp: r("email.smtp", &e.smtp)?,
-        user: r("email.user", &e.user)?,
-        password: r("email.password", &e.password)?,
-        from: r("email.from", &e.from)?,
-        to: r("email.to", &e.to)?,
-    });
-    let n = Notify { ntfy: raw.ntfy.as_deref().map(|u| r("ntfy", u)).transpose()?, email: raw.email.as_ref().map(email).transpose()? };
+    let mut v = serde_json::to_value(raw)?;
+    walk(&mut v, "notify", vars)?;
+    let n: Notify = serde_json::from_value(v)?;
     if n.ntfy.is_none() && n.email.is_none() {
         return Err("notify: set ntfy, [notify.email] or both".into());
     }

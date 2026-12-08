@@ -47,14 +47,13 @@ own_key() {
 	/usr/lib/infra/boot own-key | grep -v "^0*\$"
 }
 
-# infra.key=tpm: `tpm seal|unseal <name> [<pcrs>]` (see boot tpm) on BOOT's r<root>/<name>.*: the
-# LUKS key (tpm) sealed to this boot's firmware, Secure Boot state, boot loader and kernel,
-# initramfs and kernel command line (PCRs 0, 4, 7, 9, 12); the boot key (boot), sealed by boot stage.
-pcrs=sha256:0,4,7,9,12
+# infra.key=tpm: `tpm seal|unseal <name>` (see boot tpm) on BOOT's r<root>/<name>.*: the LUKS key
+# (tpm) sealed to this boot's firmware, Secure Boot state, boot loader and kernel, initramfs and
+# kernel command line (PCRs 0, 4, 7, 9, 12); the boot key (boot), sealed by boot stage.
 tpm() {
 	wait_for test -e /dev/tpm0 || return 1
 	mount -t vfat "$(findfs "UUID=$bootid")" /boot || return 1
-	/usr/lib/infra/boot tpm "$1" "/boot/r$root" "$2" ${3:-}
+	/usr/lib/infra/boot tpm "$1" "/boot/r$root" "$2"
 	r=$?
 	umount /boot
 	return $r
@@ -71,7 +70,7 @@ open_data() {
 	echo "$1" > /run/unlock/dev
 	[ -z "${2:-}" ] || touch /run/unlock/format
 	if [ "$key" = tpm ] && [ -z "$install" ]; then
-		if tpm unseal tpm $pcrs 2>/dev/null | /usr/lib/infra/unlock; then
+		if tpm unseal tpm 2>/dev/null | /usr/lib/infra/unlock; then
 			tpm_done
 			return
 		fi
@@ -105,7 +104,7 @@ open_data() {
 	killall infra udhcpc ntpd 2>/dev/null
 	for dev in /sys/class/net/e*; do ip addr flush dev "${dev##*/}"; ip link set "${dev##*/}" down; done
 	if [ -e /run/unlock/key ]; then
-		tpm seal tpm $pcrs < /run/unlock/key && echo "infra: the TPM sealed the key for this root's next boots"
+		tpm seal tpm < /run/unlock/key && echo "infra: the TPM sealed the key for this root's next boots"
 		rm /run/unlock/key
 		tpm_done
 	fi

@@ -9,6 +9,7 @@ RUN apk add --no-cache \
 		bubblewrap \
 		busybox-openrc \
 		clang-extra-tools \
+		croc \
 		curl \
 		eza \
 		git \
@@ -23,6 +24,8 @@ RUN apk add --no-cache \
 		nftables \
 		npm \
 		openrc-init \
+		openssh \
+		openssh-server-pam \
 		pam-rundir \
 		plocate \
 		pnpm \
@@ -36,20 +39,13 @@ RUN apk add --no-cache \
 		vim \
 		xauth
 
-# OpenSSH 10.6 or later, for the ML-DSA host key (see sshd.conf): Alpine 3.24 has 10.3, so it comes
-# from edge (only the openssh packages do). Drop --repository once the base image's release has it.
-RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main openssh openssh-server-pam
-
-# UNPINNED: croc and omp are the latest GitHub releases, with no checksum. This container holds
-# the client key, so whoever controls those releases controls every host.
+# UNPINNED: omp is the latest GitHub release, with no checksum. This container holds the client
+# key, so whoever controls those releases controls every host.
 RUN case "$(uname -m)" in \
-		x86_64) croc_arch=64bit omp_arch=x64 ;; \
-		aarch64) croc_arch=ARM64 omp_arch=arm64 ;; \
+		x86_64) omp_arch=x64 ;; \
+		aarch64) omp_arch=arm64 ;; \
 		*) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
 	esac \
-	&& croc_version=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/schollz/croc/releases/latest | sed 's#.*/v##') \
-	&& curl -fsSL "https://github.com/schollz/croc/releases/download/v${croc_version}/croc_v${croc_version}_Linux-${croc_arch}.tar.gz" \
-		| tar -xzf - -C /usr/bin croc \
 	&& curl -fsSL --retry 3 --retry-all-errors \
 		"https://github.com/can1357/oh-my-pi/releases/latest/download/omp-linux-musl-${omp_arch}" \
 		-o /usr/local/bin/omp \

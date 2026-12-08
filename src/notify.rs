@@ -53,17 +53,16 @@ pub fn email(e: &Email, title: &str, message: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn send(n: &Notify, title: &str, message: &str) -> Result<()> {
+/// Sends an alert through ntfy, and by email when that fails or is not set; with `every`, through
+/// each way that is set (`infra <host> notify`). Returns each way's result.
+pub fn send(n: &Notify, title: &str, message: &str, every: bool) -> Vec<(&'static str, Result<()>)> {
     let message = if message.is_empty() { title } else { message };
-    match (&n.ntfy, &n.email) {
-        (None, Some(e)) => email(e, title, message),
-        (Some(url), e) => match (ntfy(url, title, message), e) {
-            (Err(err), Some(e)) => {
-                eprintln!("infra: ntfy: {err}; sending email");
-                email(e, title, message)
-            }
-            (r, _) => r,
-        },
-        (None, None) => Ok(()),
+    let mut sent = vec![];
+    if let Some(url) = &n.ntfy {
+        sent.push(("ntfy", ntfy(url, title, message)));
     }
+    if let Some(e) = n.email.as_ref().filter(|_| every || !sent.iter().any(|s| s.1.is_ok())) {
+        sent.push(("email", email(e, title, message)));
+    }
+    sent
 }

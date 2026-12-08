@@ -239,10 +239,9 @@ pub fn read_toml(path: &Path) -> Result<toml::Table> {
 /// context (with the `from` images), if any.
 fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     let dir = path.parent().unwrap();
-    let table = with_includes(path)?;
-    let mut src = Source { name: name.into(), toml: toml::to_string(&table)?, ..Default::default() };
+    let mut src = Source { name: name.into(), table: with_includes(path)?, ..Default::default() };
     for key in ["volume", "env-file"] {
-        for spec in table.get(key).map(|v| strings(v, key)).transpose()?.unwrap_or_default() {
+        for spec in src.table.get(key).map(|v| strings(v, key)).transpose()?.unwrap_or_default() {
             let Some(rel) = relative(&spec)? else { continue };
             for (f, data, exec) in files(&dir.join(rel))? {
                 let text = String::from_utf8(data).at(f.display())?;
@@ -254,13 +253,13 @@ fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
             }
         }
     }
-    let Some(build) = table.get("build") else { return Ok((src, None)) };
+    let Some(build) = src.table.get("build") else { return Ok((src, None)) };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut ctx = vec![];
     for d in strings(build, "build")? {
         append_dir(&mut ctx, "", &dir.join(d), Some(&mut digest))?;
     }
-    if let Some(from) = table.get("from") {
+    if let Some(from) = src.table.get("from") {
         digest.update(&serde_json::to_vec(from)?);
     }
     src.build = Some(net::hex(digest.finish().as_ref()));
@@ -616,14 +615,16 @@ fn edit(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Result<()> {
     let dir = format!("/dev/shm/infra-secrets-{}", std::process::id());
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     let file = format!("{dir}/secrets.toml");
-    // Ctrl-C reaches only the editor, so that this process always removes the file.
-    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    // Ctrl-C, a hangup (the terminal is gone) and SIGTERM end only the editor, so that this process
+    // always removes the file.
+    const SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGHUP, libc::SIGTERM];
+    SIGNALS.iter().for_each(|&s| unsafe { _ = libc::signal(s, libc::SIG_IGN) });
     let r = (|| -> Result<()> {
         crate::host::write_private(&file, text.as_bytes())?;
         loop {
             let mut cmd = std::process::Command::new("sh");
             cmd.args(["-c", &format!("{editor} \"$@\""), "sh"]);
-            unsafe { cmd.pre_exec(|| { libc::signal(libc::SIGINT, libc::SIG_DFL); Ok(()) }) };
+            unsafe { cmd.pre_exec(|| { SIGNALS.iter().for_each(|&s| _ = libc::signal(s, libc::SIG_DFL)); Ok(()) }) };
             if !cmd.arg(&file).status()?.success() {
                 return Err(format!("{editor} failed; nothing saved").into());
             }

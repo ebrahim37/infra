@@ -31,12 +31,6 @@ http://headscale.{$BASE_DOMAIN} {
 		format console
 	}
 
-	@pc-pub host pc-pub.{$BASE_DOMAIN}
-	reverse_proxy @pc-pub 100.64.0.3:3390 # pc
-
-	@mba-pub host mba-pub.{$BASE_DOMAIN}
-	reverse_proxy @mba-pub 100.64.0.4:3390 # mba
-
 	@tinyauth host tinyauth.{$BASE_DOMAIN}
 	reverse_proxy @tinyauth 169.254.1.3:19491
 

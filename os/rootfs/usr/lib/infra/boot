@@ -8,7 +8,7 @@
 #   boot commit                             after a successful tryboot, make the running root default
 #   boot calibrate                          infra.key=tpm: learn this boot's measurements (see seal_luks)
 #   boot reboot                             reboot, once into the staged root if there is one
-#   boot tpm seal|unseal <dir> <name> [<pcrs>]  seal stdin into the TPM / print it (see tpm)
+#   boot tpm seal|unseal <dir> tpm|boot [<values>]  seal stdin into the TPM / print it (see tpm)
 #   boot luks <file>                        apply the client's derived LUKS keys to the disk
 #   boot own-key                            print the key the disk opens with by itself (init uses it too)
 #   boot current                            print the running root's id
@@ -16,7 +16,7 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mnt=/run/infra/boot
-# infra.key=tpm: the PCRs the LUKS key is sealed to (init's pcrs).
+# infra.key=tpm: the PCRs the LUKS key is sealed to.
 PCRS=sha256:0,4,7,9,12
 
 # The value of kernel argument $1.
@@ -173,7 +173,7 @@ seal_luks() {
 	fi
 	c=$(mktemp)
 	if "$1/usr/lib/infra/bin/infra" local pcrs predict /run/infra/pcrs "$1/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$2"/vmlinuz-* "$2/initramfs" "$3" "$4" > $c &&
-		tpm seal "$2" tpm $PCRS $c < /data/state/luks; then
+		tpm seal "$2" tpm $c < /data/state/luks; then
 		echo "infra: the TPM sealed the key for the new boot"
 	else
 		rm -f "$2"/tpm.*
@@ -232,8 +232,9 @@ luks() {
 	done < "$1"
 }
 
-# `tpm seal <dir> <name> [<pcrs> [<values>]]` has the TPM seal stdin into <dir>/<name>.{pub,priv,name},
-# to PCRs <pcrs> if given (their current values, or those in file <values>, as `tpm2 pcrread -o`); `tpm unseal` prints it (if the PCRs are the same again). It crosses the
+# `tpm seal <dir> <name> [<values>]` has the TPM seal stdin into <dir>/<name>.{pub,priv,name}: `tpm`
+# (the LUKS key) to PCRS (their current values, or those in file <values>, as `tpm2 pcrread -o`),
+# `boot` (the boot key) to none; `tpm unseal` prints it (if the PCRs are the same again). It crosses the
 # TPM's bus encrypted, in sessions salted with the TPM's storage key, which a chip posing as the TPM
 # cannot match (its name, <name>.name, is checked). An ECC key: the RSA keys some Infineon TPMs make
 # can be factored (ROCA, CVE-2017-15361). The raw device: the kernel's resource manager (tpmrm0)
@@ -244,7 +245,8 @@ tpm2_() {
 	tpm2 "$@" && tpm2 flushcontext -t
 }
 tpm() {
-	op=$1 n=$2/$3 pcrs=${4:-} values=${5:-} t=$(mktemp -d) r=0
+	op=$1 n=$2/$3 pcrs= values=${4:-} t=$(mktemp -d) r=0
+	[ "$3" != tpm ] || pcrs=$PCRS
 	tpm2_ createprimary -Q -C o -G ecc -c $t/primary.ctx && tpm_$op || r=1
 	# A failed command leaves its objects and sessions behind.
 	tpm2 flushcontext -t && tpm2 flushcontext -l && tpm2 flushcontext -s || :

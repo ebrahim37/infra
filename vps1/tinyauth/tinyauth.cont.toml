@@ -27,6 +27,8 @@ env = [
     "TINYAUTH_APPS_CFAPI_CONFIG_DOMAIN=cf-api.{{ shared.base_domain }}",
     "TINYAUTH_APPS_CFAPI_OAUTH_WHITELIST={{ vps1.tinyauth_admin_email }}",
     "TINYAUTH_APPS_CFAPI_USERS_ALLOW={{ vps1.tinyauth_admin_username }}",
+    # No allow lists: every user, guest too.
+    "TINYAUTH_APPS_CONVERTX_CONFIG_DOMAIN=convertx.{{ shared.base_domain }}",
     "TINYAUTH_APPS_GLANCE_CONFIG_DOMAIN=glance.{{ shared.base_domain }}",
     "TINYAUTH_APPS_GLANCE_OAUTH_WHITELIST={{ vps1.tinyauth_admin_email }}",
     "TINYAUTH_APPS_GLANCE_USERS_ALLOW={{ vps1.tinyauth_admin_username }}",

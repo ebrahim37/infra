@@ -23,6 +23,7 @@ fn podman(rootless: bool) -> Command {
     let mut cmd = Command::new("podman");
     if rootless {
         cmd.env("HOME", "/home/infra").env("USER", "infra").env("XDG_RUNTIME_DIR", format!("/run/user/{ROOTLESS}")).current_dir("/");
+        cmd.env("CONTAINERS_STORAGE_CONF", "/etc/containers/storage-rootless.conf");
         // Join the delegated cgroup while still root, then drop privileges. Also while root: raise
         // the open file limit (BusyBox init leaves the kernel's 4096) to systemd's, which rootless
         // containers cannot exceed; rootful podman raises its own.
@@ -255,8 +256,14 @@ fn notify_config(d: &Desired) -> Result<&crate::spec::Notify> {
     Ok(d.notify.as_ref().ok_or("this host's host.toml has no [notify]")?)
 }
 
+/// Sends an alert (see notify::send): fine if any way worked; the others' errors are logged.
 fn notify(d: &Desired, title: &str, message: &str) -> Result<()> {
-    crate::notify::send(notify_config(d)?, title, message)
+    let sent = crate::notify::send(notify_config(d)?, title, message, false);
+    let errors: Vec<String> = sent.iter().filter_map(|(what, r)| Some(format!("{what}: {}", r.as_ref().err()?))).collect();
+    match errors.len() == sent.len() {
+        true => Err(errors.join("; ").into()),
+        false => Ok(errors.iter().for_each(|e| eprintln!("infra: {e}"))),
+    }
 }
 
 fn hostname() -> String {
@@ -588,7 +595,7 @@ fn current_root() -> Result<u32> {
 /// Applies the host's keys from the client (see client::key_files) in place, for sync, regenerate
 /// and each step of `infra rotate`: LUKS keys (see boot luks), the trusted client keys and relays in
 /// every root, the applied secrets.toml re-encrypted for a new secrets key, and a remote-unlock host's
-/// initramfs (running and staged root) rebuilt when its boot key changed. With `sync`, config/
+/// initramfs (running and staged root) rebuilt when its boot key, clients or relays changed. With `sync`, config/
 /// (client key, host addresses) is added to the cnc's /data/infra/config (uid 1000); nothing there
 /// is deleted.
 fn rekey(src: &str) -> Result<()> {
@@ -610,16 +617,22 @@ fn rekey(src: &str) -> Result<()> {
         if !std::path::Path::new(&format!("/data/roots/{r}/etc/infra")).is_dir() {
             continue;
         }
+        let mut changed = false;
         for f in ["clients", "relays"] {
-            std::fs::copy(format!("{src}/{f}"), format!("/data/roots/{r}/etc/infra/{f}"))?;
+            let (new, dst) = (std::fs::read(format!("{src}/{f}"))?, format!("/data/roots/{r}/etc/infra/{f}"));
+            changed |= std::fs::read(&dst).ok().as_ref() != Some(&new);
+            std::fs::write(&dst, new)?;
         }
-        // Only remote-unlock roots have one (see os/build-root).
+        // Only remote-unlock roots have one (see os/build-root); their initramfs holds it, the
+        // clients and the relays.
         let path = format!("/data/roots/{r}/etc/infra/boot-identity");
-        if std::fs::read(&path).is_ok_and(|k| k != boot_key) {
+        let Ok(k) = std::fs::read(&path) else { continue };
+        if k != boot_key {
             write_private(&path, &boot_key)?;
-            if r >= current {
-                restage.push(r);
-            }
+            changed = true;
+        }
+        if changed && r >= current {
+            restage.push(r);
         }
     }
     let applied = format!("{STATE}/secrets.toml");
@@ -816,17 +829,15 @@ pub fn local(args: &[String]) -> i32 {
             // A test through each way the declaration sets.
             "notify" => {
                 let d = desired()?;
-                let n = notify_config(&d)?;
-                let (title, text) = (format!("{}: test", hostname()), if rest.is_empty() { "test".to_string() } else { rest.join(" ") });
+                let text = if rest.is_empty() { "test".to_string() } else { rest.join(" ") };
                 let mut ok = true;
-                for (what, r) in [("ntfy", n.ntfy.as_ref().map(|u| crate::notify::ntfy(u, &title, &text))), ("email", n.email.as_ref().map(|e| crate::notify::email(e, &title, &text)))] {
+                for (what, r) in crate::notify::send(notify_config(&d)?, &format!("{}: test", hostname()), &text, true) {
                     match r {
-                        Some(Ok(())) => println!("{} {what}: sent", ui::green("✔")),
-                        Some(Err(e)) => {
+                        Ok(()) => println!("{} {what}: sent", ui::green("✔")),
+                        Err(e) => {
                             println!("{} {what}: {}", ui::red("✖"), ui::red(&e.to_string()));
                             ok = false;
                         }
-                        None => {}
                     }
                 }
                 Ok(ok)
