@@ -1,4 +1,3 @@
-kernel/drivers/net/virtio_net.ko*
 kernel/drivers/net/ethernet
 kernel/net/packet
 kernel/net/ipv6/ipv6.ko*

@@ -3,4 +3,7 @@
 /etc/infra/clients
 /etc/infra/relays
 /etc/infra/host.env
-/usr/share/udhcpc/default.script
+/sbin/dhcpcd
+/usr/lib/infra/dhcpcd.conf
+/usr/lib/dhcpcd/dhcpcd-run-hooks
+/usr/lib/dhcpcd/dhcpcd-hooks/20-resolv.conf

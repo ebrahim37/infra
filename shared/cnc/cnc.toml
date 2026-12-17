@@ -1,15 +1,6 @@
-# what every host's cnc declaration includes (see <host>/cnc/cnc.cont.toml, which adds the image to
-# build and how its init runs)
-# the development/administration container: `infra <host> cnc` logs in, ssh <host> reaches its sshd
-# /data is its volume (agent state, owned by the user)
-# its infra keys live in the host's /data/infra/config (root-only, so the rootless user cannot reach
-# them) = ~/.config/infra (client key and host addresses, written by `infra <host> sync`)
-# its sshd host key is a secret
-login = ["su", "-", "ebrahim"]
 rootless = false
 network = "host"
-# nested podman/docker (rootful and rootless)
-# their storage is outside /data/volumes (and backups), like the old /var/tmp/cnc-* directories
+# needed for nested podman/docker (rootful and rootless)
 privileged = true
 cgroupns = "private"
 pre = [["sh", "-c", """
@@ -18,6 +9,7 @@ pre = [["sh", "-c", """
     install -d -m 0700 -o 1000 -g 1000 cnc/podman-rootless cnc/docker-rootless
     install -d -m 1777 cnc/var-tmp
 """]]
+# podman/docker/containerd mounts to support nested containers
 volume = [
     "cnc-data:/data:rshared",
     "/data/infra/config:/home/ebrahim/.config/infra",
@@ -29,6 +21,7 @@ volume = [
     "/data/containers/cnc/docker-rootless:/home/ebrahim/.local/share/docker",
     "/data/containers/cnc/containerd-rootful:/var/lib/containerd",
 ]
+# secrets are mounted into /etc instead of /run because openrc-init mounts a fresh /run over podman's mounts
 secret = [
     "shared.github_token:/etc/secrets/github_token",
     "shared.croc_secret:/etc/secrets/croc_secret",
@@ -37,4 +30,35 @@ secret = [
     "host.ssh_host_key:/etc/ssh/ssh_host_mldsa44-ed25519_key",
 ]
 file-owner = 1000
-env = ["TZ=America/Toronto"]
+env = [
+    "TZ=America/Toronto",
+]
+# appended to the cnc-x86/arm.toml containerfile
+containerfile = ['''
+# nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
+RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
+	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets \
+	&& mkdir -p /etc/containers/containers.conf.d \
+	&& printf '%s\n' '[network]' 'firewall_driver = "nftables"' > /etc/containers/containers.conf.d/10-cnc.conf \
+	# no bell sounds and colorized lists when tab-completing in bash
+	&& printf '%s\n' '$include /etc/inputrc' 'set bell-style none' 'set colored-stats on' > /etc/inputrc.cnc \
+	&& echo 'export INPUTRC=/etc/inputrc.cnc' > /etc/profile.d/10-cnc-completion.sh
+
+COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
+COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
+COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
+# the common/ scripts are also used in my nixos setup
+COPY --chown=ebrahim:ebrahim scripts/common/ scripts/cnc/ /home/ebrahim/scripts/
+
+RUN su - ebrahim -c 'bash -lc "pnpm add --global @earendil-works/pi-coding-agent http-server"'
+
+# pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
+RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'
+
+# install packages from <host>/cnc/cnc.cont.toml's packages = [...]
+ARG PACKAGES
+RUN [ -z "$PACKAGES" ] || install-packages $PACKAGES
+
+# the host's infra binary (a file mount would miss upgrades)
+RUN ln -s /opt/infra/infra /usr/local/bin/infra
+''']

@@ -20,7 +20,7 @@ FROM $OSRM
 ARG PLANETILER_VERSION=v0.10.2
 ARG PLANETILER_SHA256=f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl osmium-tool openjdk-21-jre-headless \
+    && apt-get install -y --no-install-recommends ca-certificates curl openjdk-21-jre-headless osmium-tool \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL -o /opt/planetiler.jar "https://github.com/onthegomap/planetiler/releases/download/${PLANETILER_VERSION}/planetiler.jar" \
     && echo "${PLANETILER_SHA256}  /opt/planetiler.jar" | sha256sum -c -

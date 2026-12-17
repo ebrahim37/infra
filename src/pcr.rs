@@ -9,7 +9,7 @@
 // root's first boot then waits for `unlock`, as without one
 use crate::Result;
 
-/// the sealing policy's, in order (boot's PCRS)
+/// the sealing policy's, in order (os tpm's PCRS)
 const PCRS: [u32; 5] = [0, 4, 7, 9, 12];
 const LOG: &str = "/sys/kernel/security/tpm0/binary_bios_measurements";
 const EV_NO_ACTION: u32 = 3;
@@ -181,7 +181,7 @@ pub fn main(args: &[String]) -> Result<()> {
             let (locality, events) = events(&std::fs::read(LOG).map_err(|e| format!("{LOG}: {e}"))?)?;
             let current = std::fs::read(&args[1])?;
             let want = replay(locality, &events);
-            // init extends PCR 9 once after unlocking (tpm_done), the event log does not show that
+            // init extends PCR 9 once after unlocking (lock_tpm), the event log does not show that
             let mut done = want[3];
             extend(&mut done, &[0; 32]);
             if current.len() != 32 * PCRS.len() || !(0..PCRS.len()).all(|i| current[32 * i..32 * i + 32] == want[i] || (i == 3 && current[96..128] == done)) {

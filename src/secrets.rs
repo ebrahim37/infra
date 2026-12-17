@@ -26,7 +26,7 @@ fn seal(key: &LessSafeKey, path: &str, plain: &str) -> Result<String> {
     Ok(format!("ENC[{}{}]", hex(&nonce), hex(&data)))
 }
 
-/// None for any other value
+/// None for a value that is not ENC[...]
 fn open(key: &LessSafeKey, path: &str, value: &str) -> Option<Result<String>> {
     let sealed = unhex(value.strip_prefix("ENC[")?.strip_suffix(']')?);
     Some((|| {

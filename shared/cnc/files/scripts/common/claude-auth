@@ -1,0 +1,8 @@
+#!/bin/sh
+# `claude auth` (login, status, logout) for pi-claude-bridge, with the claude its agent sdk bundles
+d=${PI_CODING_AGENT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/pi}
+for claude in "$d"/npm/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude; do
+	[ -x "$claude" ] && CLAUDE_CONFIG_DIR=$d/claude exec "$claude" auth "$@"
+done
+echo "claude-auth: no pi-claude-bridge in $d yet, start pi once" >&2
+exit 1

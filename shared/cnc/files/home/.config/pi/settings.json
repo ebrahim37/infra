@@ -1,0 +1,11 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "claude-bridge",
+  "defaultModel": "claude-opus-5-5",
+  "defaultThinkingLevel": "medium",
+  "packages": [
+    "npm:pi-claude-bridge",
+    "npm:pi-antigravity-acp-provider",
+    "npm:pi-web-access"
+  ]
+}

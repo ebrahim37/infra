@@ -1,24 +1,17 @@
 #!/bin/sh
-# boot partition glue: each root <id> gets r<id>/ on the boot partition with its own kernel,
+# manages BOOT, the boot partition, where each root <id> gets r<id>/ with its own kernel,
 # initramfs and (pi) device trees and cmdline.txt
 # a staged root is tried once: on a pi by the firmware's tryboot (tryboot.txt), with EFI by
 # systemd-boot's boot counting (its entry loader/entries/r<id>+1.conf, marked bad if it is not
 # committed, so the root before it boots again)
-#   boot stage <root dir> <id> [try]        stage root <id> on this host: as default, or for one tryboot
-#   boot stage <root dir> <id> <dir> <uuid> stage it into <dir>, an image's BOOT with FAT UUID <uuid>
-#   boot commit                             after a successful tryboot, make the running root default
-#   boot calibrate                          infra.key=tpm: learn this boot's measurements (see seal_luks)
-#   boot reboot                             reboot, once into the staged root if there is one
-#   boot tpm seal|unseal <dir> tpm|boot [<values>]  seal stdin into the TPM / print it (see tpm)
-#   boot luks <file>                        apply the client's derived LUKS keys to the disk
-#   boot own-key                            print the key the disk opens with by itself (init uses it too)
-#   boot current                            print the running root's id
-#   boot coldplug                           load the modules of the devices present (rc and init)
+#   boot stage <root dir> <id> [try]         stage root <id> on this host: as default, or for one trial boot
+#   boot stage <root dir> <id> <dir> <uuid>  stage it into <dir>, an image's BOOT with FAT UUID <uuid>
+#   boot commit                              after a successful trial boot, make the running root the default
+#   boot calibrate                           infra.key=tpm: learn this boot's measurements (see seal_luks)
+#   boot reboot                              reboot, once into the staged root if there is one
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 mnt=/run/infra/boot
-# infra.key=tpm: the PCRs the LUKS key is sealed to
-PCRS=sha256:0,4,7,9,12
 
 arg() {
 	for a in $(cat /proc/cmdline); do
@@ -28,10 +21,6 @@ arg() {
 
 uuid() {
 	blkid "$1" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p'
-}
-
-coldplug() {
-	find /sys/devices -name modalias -exec cat {} + 2>/dev/null | sort -u | xargs modprobe -q -b -a 2>/dev/null || true
 }
 
 # by the FAT UUID in infra.boot=, which another disk labelled BOOT cannot take
@@ -47,242 +36,201 @@ put() {
 	mv "$2.new" "$2"
 }
 
-luks_dev() {
-	cryptsetup status data | sed -n 's/^ *device: *//p'
-}
+### stage
 
 stage() {
-	root=$1 id=$2 mode=${3:-}
+	root=$1 id=$2
 	. "$root/etc/infra/host.env"
 	if [ -n "${4:-}" ]; then
-		# an image: its first boot replaces infra.install
-		out=$mode data="infra.boot=$4 infra.install"
+		image=1 out=$3 mode=
+		# the image's first boot replaces infra.install with the data volume it makes
+		data="infra.boot=$4 infra.install"
 	else
+		image= out=$mnt mode=${3:-}
 		mount_boot
-		out=$mnt
-		# the LUKS UUID, or a plain volume's filesystem UUID
-		if [ -e /dev/mapper/data ]; then
-			data=infra.luks=$(cryptsetup luksUUID "$(luks_dev)")
-		else
-			data=infra.data=$(uuid "$(awk '$2 == "/data" { print $1 }' /proc/mounts)")
-		fi
-		data="infra.boot=$(uuid "$bootdev") $data"
+		data="infra.boot=$(uuid "$bootdev") $(data_volume)"
 	fi
-	kver=$(ls "$root/lib/modules")
-	features="base ext4 cryptsetup scsi usb mmc nvme virtio ata infra"
-	[ "$BOOT" = rpi ] && features="$features infra-rpi"
-	seal=
-	case " $CMDLINE " in *" infra.key=tpm "*) features="$features infra-tpm"; [ -n "${4:-}" ] || seal=1 ;; esac
-	# only a remote-unlock root has a boot key (see os/build-root)
-	# a tpm host's TPM keeps it (sealed below), so a copy of BOOT cannot pose as its initramfs
-	# an image's initramfs holds it (the install key)
-	if [ -f "$root/etc/infra/boot-identity" ]; then
-		features="$features infra-remote"
-		[ "$seal" = 1 ] || features="$features infra-boot-key"
+	dir=$out/r$id
+	cmdline="$CMDLINE panic=10 infra.root=$id $data"
+	kernel=$(cd "$root/boot" && ls vmlinuz-*)
+	tpm= seal=
+	case " $CMDLINE " in *" infra.key=tpm "*) tpm=1 ;; esac
+	# a tpm host's TPM keeps the root's boot key and LUKS key, an image's initramfs holds its boot
+	# key (the install key) instead
+	if [ -n "$tpm" ] && [ -z "$image" ]; then
+		seal=1
 	fi
-	dir=$out/r$id cmdline="$CMDLINE panic=10 infra.root=$id $data"
+
 	rm -rf "$dir.new"
 	mkdir -p "$dir.new"
-	mkinitfs -b "$root" -P "$root/etc/mkinitfs/features.d" -F "$features" -i "$root/usr/lib/infra/init" -o "$dir.new/initramfs" "$kver"
-	cp "$root"/boot/vmlinuz-* "$dir.new/"
-	if [ "$seal" = 1 ]; then
-		tpm seal "$dir.new" boot < "$root/etc/infra/boot-identity" || { echo "infra: the TPM cannot seal the boot key" >&2; exit 1; }
-		seal_luks "$root" "$dir.new" "$cmdline" "$id"
+	make_initramfs "$dir.new/initramfs"
+	cp "$root/boot/$kernel" "$dir.new/"
+	if [ -n "$seal" ]; then
+		"$root/usr/lib/infra/tpm" seal "$dir.new" boot < "$root/etc/infra/boot-identity" || { echo "infra: the TPM cannot seal the boot key" >&2; exit 1; }
+		seal_luks "$dir.new"
 	fi
 	if [ "$BOOT" = rpi ]; then
-		echo "$cmdline" > "$dir.new/cmdline.txt"
-		# firmware files are shared, device trees and overlays live under os_prefix
-		# a pi 4 loads only start4.elf and fixup4.dat (bootcode.bin is in its EEPROM)
-		cp "$root"/boot/start4.elf "$root"/boot/fixup4.dat "$out/"
-		cp "$root"/boot/bcm2711-*.dtb "$dir.new/"
-		cp -r "$root"/boot/overlays "$dir.new/"
-		printf '%s\n' '[all]' 'arm_64bit=1' "os_prefix=r$id/" "kernel=$(cd "$root/boot" && ls vmlinuz-*)" \
-			'initramfs initramfs followkernel' 'disable_splash=1' 'dtparam=audio=off' > "$dir.new/config.txt"
+		add_rpi_files "$dir.new"
 	fi
 	rm -rf "$dir"
 	mv "$dir.new" "$dir"
+
 	if [ "$BOOT" = rpi ]; then
-		cfg=config.txt
-		[ "$mode" = try ] && cfg=tryboot.txt
-		put "$dir/config.txt" "$out/$cfg"
+		# config.txt boots by default, tryboot.txt once (see commit)
+		if [ "$mode" = try ]; then
+			put "$dir/config.txt" "$out/tryboot.txt"
+		else
+			put "$dir/config.txt" "$out/config.txt"
+		fi
 	else
-		# systemd-boot at the path firmware boots without a boot entry
-		# it boots the highest version that is not bad: the staged root once, then the newest committed one
-		mkdir -p "$out/EFI/BOOT" "$out/loader/entries"
-		put "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$out/EFI/BOOT/BOOTX64.EFI"
-		entry=$out/loader/entries/r$id
-		rm -f "$entry.conf" "$entry"+*.conf
-		[ "$mode" = try ] && entry=$entry+1
-		printf '%s\n' "title infra root $id" 'sort-key infra' "version $id" "linux /r$id/$(cd "$root/boot" && ls vmlinuz-*)" \
-			"initrd /r$id/initramfs" "options $cmdline" > "$entry.new"
-		mv "$entry.new" "$entry.conf"
+		add_efi_entry
 	fi
 	sync
 }
 
+# how init finds the data volume: by its LUKS UUID, or without LUKS by its filesystem's
+data_volume() {
+	if [ -e /dev/mapper/data ]; then
+		echo "infra.luks=$(cryptsetup luksUUID "$(cryptsetup status data | sed -n 's/^ *device: *//p')")"
+	else
+		echo "infra.data=$(uuid "$(awk '$2 == "/data" { print $1 }' /proc/mounts)")"
+	fi
+}
+
+# the initramfs runs usr/lib/infra/init, with the files etc/mkinitfs/features.d's infra* features add
+make_initramfs() {
+	features="base ext4 cryptsetup scsi usb mmc nvme virtio ata infra"
+	if [ "$BOOT" = rpi ]; then
+		features="$features infra-rpi"
+	fi
+	if [ -n "$tpm" ]; then
+		features="$features infra-tpm"
+	fi
+	# a root with a boot key (remote and tpm, see os/build-root) serves `infra <host> unlock` from
+	# its initramfs, which holds the key too unless the TPM keeps it, so a copy of BOOT cannot pose
+	# as the host's initramfs
+	if [ -f "$root/etc/infra/boot-identity" ]; then
+		features="$features infra-remote"
+		if [ -z "$seal" ]; then
+			features="$features infra-boot-key"
+		fi
+	fi
+	kver=$(ls "$root/lib/modules")
+	mkinitfs -b "$root" -P "$root/etc/mkinitfs/features.d" -F "$features" -i "$root/usr/lib/infra/init" -o "$1" "$kver"
+}
+
+# the firmware files are shared, everything else lives in r<id>/ (config.txt's os_prefix)
+# a pi 4 loads only start4.elf and fixup4.dat (bootcode.bin is in its EEPROM), a pi 5 has all
+# of its firmware in its EEPROM and only needs its device trees (bcm2712)
+add_rpi_files() {
+	echo "$cmdline" > "$1/cmdline.txt"
+	cp "$root"/boot/start4.elf "$root"/boot/fixup4.dat "$out/"
+	cp "$root"/boot/bcm2711-*.dtb "$root"/boot/bcm2712*.dtb "$1/"
+	cp -r "$root"/boot/overlays "$1/"
+	printf '%s\n' '[all]' 'arm_64bit=1' "os_prefix=r$id/" "kernel=$kernel" \
+		'initramfs initramfs followkernel' 'disable_splash=1' 'dtparam=audio=off' > "$1/config.txt"
+}
+
+# systemd-boot at the path firmware boots without a boot entry
+# it boots the highest version that is not bad: the staged root once, then the newest committed one
+add_efi_entry() {
+	mkdir -p "$out/EFI/BOOT" "$out/loader/entries"
+	put "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$out/EFI/BOOT/BOOTX64.EFI"
+	entry=$out/loader/entries/r$id
+	rm -f "$entry.conf" "$entry"+*.conf
+	# +1: one try left
+	if [ "$mode" = try ]; then
+		entry=$entry+1
+	fi
+	printf '%s\n' "title infra root $id" 'sort-key infra' "version $id" "linux /r$id/$kernel" \
+		"initrd /r$id/initramfs" "options $cmdline" > "$entry.new"
+	mv "$entry.new" "$entry.conf"
+}
+
+### commit
+
 commit() {
-	id=$(arg infra.root) flag=/proc/device-tree/chosen/bootloader/tryboot
+	id=$(arg infra.root)
+	# a pi's firmware sets this to 1 when it booted tryboot.txt
+	tryboot=/proc/device-tree/chosen/bootloader/tryboot
 	mount_boot
-	if [ -e $flag ] && [ "$(od -An -tx1 $flag | tr -d ' \n')" = 00000001 ]; then
+	if [ -e $tryboot ] && [ "$(od -An -tx1 $tryboot | tr -d ' \n')" = 00000001 ]; then
 		put "$mnt/r$id/config.txt" "$mnt/config.txt"
 		rm -f "$mnt/tryboot.txt"
 	elif trial=$(ls "$mnt/loader/entries/r$id"+*.conf 2>/dev/null); then
+		# without a tries-left count, systemd-boot treats it as good
 		mv "$trial" "$mnt/loader/entries/r$id.conf"
 	else
+		# not a trial boot
 		umount "$mnt"
 		return 0
 	fi
 	sync
 	echo "infra: root $id is now the default"
 	# the old root was only the trial boot's fallback, the repo rebuilds anything else
-	for dir in /data/roots/[0-9]*; do
-		old=${dir##*/}
-		[ "$old" = "$id" ] || rm -rf "$dir" "$mnt/r$old" "$mnt/loader/entries/r$old.conf" "$mnt/loader/entries/r$old"+*.conf
+	for old in /data/roots/[0-9]*; do
+		old=${old##*/}
+		if [ "$old" != "$id" ]; then
+			rm -rf "/data/roots/$old" "$mnt/r$old" "$mnt/loader/entries/r$old.conf" "$mnt/loader/entries/r$old"+*.conf
+		fi
 	done
 	umount "$mnt"
 }
 
-# infra.key=tpm: the PCRs of a root's first boot are predicted, so the LUKS key is sealed before
-# it ever runs and a new root, binary or key unlocks by itself: `boot calibrate` (at every boot)
-# has infra replay this boot's TPM event log and find what in it measured systemd-boot, the kernel,
-# the initramfs and the command line (see src/pcr.rs), seal_luks <root dir> <dir> <cmdline> <id>
-# seals the LUKS key (kept by `infra local rekey`) into <dir>/tpm.* to that log with <dir>'s files
-# in their place
-# without a prediction the root's first boot waits for `unlock`, as before
+### infra.key=tpm: PCR predictions
+# a new root's PCRs are predicted, so it unlocks by itself on its first boot
+# calibrate (every boot) has infra find, in this boot's TPM event log, what measured systemd-boot,
+# the kernel, the initramfs and the command line (see src/pcr.rs), and keeps it in /run/infra/pcrs
+# seal_luks (in stage) seals the LUKS key to that log with the new root's files in their place
+# without a prediction, the new root's first boot waits for `unlock`
+
 calibrate() {
-	case " $(cat /proc/cmdline) " in *" infra.key=tpm "*) ;; *) return 0 ;; esac
+	if [ "$(arg infra.key)" != tpm ]; then
+		return 0
+	fi
 	mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
-	id=$(arg infra.root) c=$(mktemp -d) r=0
+	id=$(arg infra.root) tmp=$(mktemp -d) r=0
 	mount_boot
-	tpm2 pcrread -Q -o $c/pcrs $PCRS &&
-		/usr/lib/infra/bin/infra local pcrs calibrate $c/pcrs "$mnt/EFI/BOOT/BOOTX64.EFI" "$mnt/r$id"/vmlinuz-* "$mnt/r$id/initramfs" "$(options "$id")" "$id" > $c/template &&
-		mv $c/template /run/infra/pcrs || { echo "infra: no PCR predictions this boot: new roots will wait for \`unlock\`" >&2; r=1; }
+	if /usr/lib/infra/tpm pcrs $tmp/pcrs &&
+		/usr/lib/infra/bin/infra local pcrs calibrate $tmp/pcrs "$mnt/EFI/BOOT/BOOTX64.EFI" "$mnt/r$id"/vmlinuz-* \
+			"$mnt/r$id/initramfs" "$(entry_options "$id")" "$id" > $tmp/template; then
+		mv $tmp/template /run/infra/pcrs
+	else
+		echo "infra: no PCR predictions this boot: new roots will wait for \`unlock\`" >&2
+		r=1
+	fi
 	umount "$mnt"
-	rm -rf $c
+	rm -rf $tmp
 	return $r
 }
 
-options() {
+entry_options() {
 	sed -n 's/^options //p' "$mnt/loader/entries/r$1.conf" "$mnt/loader/entries/r$1"+*.conf 2>/dev/null | head -n 1
 }
 
+# seals the LUKS key (kept in /data/state/luks) into <dir>/tpm.*
 seal_luks() {
 	if [ ! -s /run/infra/pcrs ] || [ ! -s /data/state/luks ]; then
 		echo "infra: no PCR prediction: the new boot waits for \`unlock\` once" >&2
 		return 0
 	fi
-	c=$(mktemp)
-	if "$1/usr/lib/infra/bin/infra" local pcrs predict /run/infra/pcrs "$1/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$2"/vmlinuz-* "$2/initramfs" "$3" "$4" > $c &&
-		tpm seal "$2" tpm $c < /data/state/luks; then
+	values=$(mktemp)
+	if "$root/usr/lib/infra/bin/infra" local pcrs predict /run/infra/pcrs "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" \
+		"$1"/vmlinuz-* "$1/initramfs" "$cmdline" "$id" > $values &&
+		"$root/usr/lib/infra/tpm" seal "$1" tpm $values < /data/state/luks; then
 		echo "infra: the TPM sealed the key for the new boot"
 	else
-		rm -f "$2"/tpm.*
+		rm -f "$1"/tpm.*
 		echo "infra: cannot seal the key for the new boot: it waits for \`unlock\` once" >&2
 	fi
-	rm -f $c
+	rm -f $values
 }
 
-# the OTP's, or a file:'s (QEMU tests), none for remote
-# file: only reads what the initramfs can already see (e.g. qemu fw_cfg), nothing is mounted for it
-own_key() {
-	k=$(arg infra.key)
-	case $k in
-	otp) otp ;;
-	file:*) cat "${k#file:}" 2>/dev/null || true ;;
-	esac
-}
-
-# every keyed disk opens with a key derived from the client key: a remote one only with it, an otp
-# one also with it as its recovery key (`infra <host> recovery-key`)
-# <file> (from install, regenerate and rotate) has lines "key|add|remove <hex>": the current client
-# key's, which must open the disk (an otp disk gets it added), and those of key.next (added) and
-# key.old (removed) during a rotation
-luks() {
-	dev=$(luks_dev)
-	mkdir -p /run/infra
-	opens() { printf %s "$1" | cryptsetup open --test-passphrase --key-file=- "$dev" 2>/dev/null; }
-	# adds key $2 with key $1
-	add_key() {
-		(umask 077; printf %s "$2" > /run/infra/luks.new)
-		r=0
-		printf %s "$1" | cryptsetup luksAddKey --key-file=- "$dev" /run/infra/luks.new || r=1
-		rm -f /run/infra/luks.new
-		return $r
-	}
-	while read -r op k; do
-		case $op in
-		key)
-			cur=$k
-			opens "$cur" && continue
-			own=$(own_key)
-			[ -n "$own" ] && add_key "$own" "$cur" || { echo "infra: the client key's LUKS key does not open $dev; unlock would fail" >&2; return 1; }
-			echo "infra: added the recovery key (\`infra <host> recovery-key\` prints it)"
-			;;
-		add)
-			opens "$k" && continue
-			add_key "$cur" "$k" || return 1
-			echo "infra: added key.next's LUKS key"
-			;;
-		remove)
-			opens "$k" || continue
-			printf %s "$k" | cryptsetup luksRemoveKey --key-file=- "$dev" || return 1
-			echo "infra: removed key.old's LUKS key"
-			;;
-		esac
-	done < "$1"
-}
-
-# `tpm seal <dir> <name> [<values>]` has the TPM seal stdin into <dir>/<name>.{pub,priv,name}: `tpm`
-# (the LUKS key) to PCRS (their current values, or those in file <values>, as `tpm2 pcrread -o`),
-# `boot` (the boot key) to none
-# `tpm unseal` prints it (if the PCRs are the same again)
-# it crosses the TPM's bus encrypted, in sessions salted with the TPM's storage key, which a chip
-# posing as the TPM cannot match (its name, <name>.name, is checked)
-# an ECC key: the RSA keys some infineon TPMs make can be factored (ROCA, CVE-2017-15361)
-# the raw device: the kernel's resource manager (tpmrm0) would end a session when the command that
-# started it exits, so each command's objects are flushed after it
-export TPM2TOOLS_TCTI=device:/dev/tpm0
-tpm2_() {
-	tpm2 "$@" && tpm2 flushcontext -t
-}
-tpm() {
-	op=$1 n=$2/$3 pcrs= values=${4:-} t=$(mktemp -d) r=0
-	[ "$3" != tpm ] || pcrs=$PCRS
-	tpm2_ createprimary -Q -C o -G ecc -c $t/primary.ctx && tpm_$op || r=1
-	# a failed command leaves its objects and sessions behind
-	tpm2 flushcontext -t && tpm2 flushcontext -l && tpm2 flushcontext -s || :
-	rm -rf $t
-	return $r
-}
-tpm_seal() {
-	attrs='fixedtpm|fixedparent|noda|userwithauth' policy=
-	if [ -n "$pcrs" ]; then
-		tpm2_ createpolicy -Q --policy-pcr -l $pcrs ${values:+-f $values} -L $t/policy || return
-		attrs='fixedtpm|fixedparent|noda|adminwithpolicy' policy="-L $t/policy"
-	fi
-	tpm2_ readpublic -Q -c $t/primary.ctx -n $n.name &&
-		tpm_session --hmac-session --enable-decrypt &&
-		tpm2_ create -Q -C $t/primary.ctx -P session:$t/session $policy -a $attrs -i - -u $n.pub -r $n.priv
-}
-tpm_unseal() {
-	tpm2_ load -Q -C $t/primary.ctx -u $n.pub -r $n.priv -c $t/key.ctx || return
-	if [ -n "$pcrs" ]; then
-		tpm_session --policy-session --enable-encrypt && tpm2_ policypcr -Q -S $t/session -l $pcrs
-	else
-		tpm_session --hmac-session --enable-encrypt
-	fi && tpm2_ unseal -c $t/key.ctx -p session:$t/session
-}
-tpm_session() {
-	tpm2_ startauthsession -Q $1 -c $t/primary.ctx -n $n.name -S $t/session && tpm2_ sessionconfig -Q $2 $t/session
-}
-
-# 64 hex characters, all zeros when nothing was programmed
-otp() {
-	vcmailbox 0x00030081 40 40 0 8 0 0 0 0 0 0 0 0 | sed 's/0x//g' | awk '{for (i = 8; i < 16; i++) printf "%s", $i}'
-}
+### reboot
 
 reboot_() {
 	mount_boot
+	# rc's stop reboots with the firmware's tryboot flag
 	[ -f "$mnt/tryboot.txt" ] && touch /run/infra/tryboot
 	umount "$mnt"
 	reboot
@@ -293,10 +241,5 @@ stage) shift; stage "$@" ;;
 commit) commit ;;
 calibrate) calibrate ;;
 reboot) reboot_ ;;
-tpm) shift; tpm "$@" ;;
-luks) luks "$2" ;;
-own-key) own_key ;;
-current) arg infra.root ;;
-coldplug) coldplug ;;
-*) echo "usage: boot stage|commit|calibrate|reboot|tpm|luks|own-key|current|coldplug" >&2; exit 2 ;;
+*) echo "usage: boot stage|commit|calibrate|reboot" >&2; exit 2 ;;
 esac

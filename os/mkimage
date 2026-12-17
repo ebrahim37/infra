@@ -1,33 +1,41 @@
 #!/bin/sh
-# builds <work>/disk.img inside the alpine container of os/builder.toml (host arch): one FAT
-# partition with firmware, kernel, initramfs and the root as a tarball
-# on first boot the initramfs creates the LUKS data partition on the rest of the disk (see
-# usr/lib/infra/init)
+# builds <work>/disk.img inside the host's image (host arch), run by `infra <host> install`
+# the disk has one FAT partition (BOOT) with the firmware, kernel, initramfs and the root as a
+# tarball, the first boot creates the data partition on the rest of the disk (see usr/lib/infra/init)
 # usage: mkimage <work dir containing src/>
 set -eu
 work=$1 src=$1/src
+. "$src/host.env"
 # removed here, as the container's root: the client cannot delete files apk made for other users
 rm -rf "$work/root" "$work/boot"
 trap 'rm -rf "$work/root" "$work/boot"' EXIT
 apk add --no-cache --quiet mkinitfs mtools sfdisk tar
+
 sh "$src/os/build-root" "$src" "$work/root"
-mkdir -p "$work/boot"
+
 # BOOT's FAT serial, so init finds this disk by UUID (not by a label another disk may have too)
 serial=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ' | tr a-f A-F)
-sh "$work/root/usr/lib/infra/boot" stage "$work/root" 1 "$work/boot" "${serial%????}-${serial#????}"
-# the install key, the host's identity until `infra <host> sync` replaces it with the host key (and
-# brings its other keys), the first boot moves it into the data volume (see usr/lib/infra/init)
-# a remote-unlock initramfs holds it too, as its boot key, until that sync restages it
+# as blkid shows it: XXXX-XXXX
+fat_uuid=${serial%????}-${serial#????}
+mkdir -p "$work/boot"
+sh "$work/root/usr/lib/infra/boot" stage "$work/root" 1 "$work/boot" "$fat_uuid"
+# the install key, the host's identity (and a remote initramfs' boot key) until `infra <host> sync`
+# replaces it, the first boot moves it into the data volume
 cp "$src/identity" "$work/boot/"
 echo "infra: packing root"
 tar --xattrs --xattrs-include='*' -C "$work/root" -czf "$work/boot/root.tgz" .
-mb=$(( $(du -sm "$work/boot" | cut -f1) * 2 + 64 ))
+
+# twice the files, plus the 1 MiB before the partition
+mb=$(( $(du -sm "$work/boot" | cut -f1) * 2 + 65 ))
 rm -f "$work/disk.img"
-truncate -s $(( mb + 1 ))M "$work/disk.img"
+truncate -s ${mb}M "$work/disk.img"
 # FAT32 (c) for a pi's firmware, an EFI system partition (ef) for EFI firmware
-type=c
-[ "$(. "$src/host.env"; echo "$BOOT")" = rpi ] || type=ef
+if [ "$BOOT" = rpi ]; then
+	type=c
+else
+	type=ef
+fi
 printf 'label: dos\nstart=2048, type=%s, bootable\n' "$type" | sfdisk -q "$work/disk.img"
 mformat -i "$work/disk.img@@1M" -F -N "$serial" -v BOOT ::
 mcopy -s -i "$work/disk.img@@1M" "$work/boot"/* ::
-echo "infra: $work/disk.img ($(( mb + 1 )) MiB)"
+echo "infra: $work/disk.img ($mb MiB)"

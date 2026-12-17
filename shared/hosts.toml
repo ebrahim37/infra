@@ -1,6 +1,29 @@
-# what every host.toml includes
-# ethtool: tailscale-client's `pre` (UDP GRO forwarding, for exit nodes and subnet routers)
-packages = ["ethtool"]
+# every host's alpine packages, host.toml adds host-specific ones (kernel, firmware)
+packages = [
+    "alpine-baselayout",
+    "alpine-keys",
+    "alpine-release",
+    "apk-tools",
+    "busybox",
+    # NTS-authenticated time, busybox ntpd has only unauthenticated NTP
+    "chrony-nts",
+    "ca-certificates",
+    "podman",
+    # crun is needed for cnc's run.oci.delegate-cgroup annotation
+    "crun",
+    "cryptsetup",
+    "e2fsprogs",
+    "mkinitfs",
+    "tar",
+    "sfdisk",
+    # DHCPv4, SLAAC, DHCPv6 (see os/rootfs/usr/lib/infra/net)
+    "dhcpcd",
+    # lets tailscale-client batch forwarded UDP (for exit nodes and subnet routers)
+    "ethtool",
+]
+# its tag is the alpine release hosts run, and `infra <host> install` builds disk images in it
+# (see os/mkimage)
+image = "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 
 # `infra local watch` alerts when a container has been down or unhealthy for 10 minutes, and again
 # when it is back: to ntfy on vps1, and by email when that fails (vps1 or the tailnet is down)

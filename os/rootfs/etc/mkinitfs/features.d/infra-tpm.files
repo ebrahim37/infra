@@ -1,2 +1,3 @@
 /usr/bin/tpm2
 /usr/lib/libtss2-tcti-device.so.0
+/usr/lib/infra/tpm

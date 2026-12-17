@@ -17,7 +17,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("status", "host and container overview"),
     ("plan", "show what apply would change [containers]"),
     ("apply", "reconcile containers with the repo [containers]"),
-    ("build", "rebuild local images and recreate their containers <containers>"),
+    ("build", "rebuild local images (every layer with --no-cache) and recreate their containers <containers> [--no-cache]"),
     ("pull", "pull newer images and recreate changed containers [containers]"),
     ("start", "start containers <containers>"),
     ("stop", "stop containers <containers>"),
@@ -26,7 +26,6 @@ const COMMANDS: &[(&str, &str)] = &[
     ("logs", "show container logs <container> [-f]"),
     ("exec", "run a command on the host, or in a container: [container] [-t] -- argv"),
     ("attach", "attach to a container's main process (tty = true, interactive = true); Ctrl-P Ctrl-Q detaches <container>"),
-    ("cnc", "log into the host's cnc container; `cnc reset` rebuilds it from scratch"),
     ("copy-bin", "replace the host's infra binary (its daemon restarts; packages change only with regenerate) <path>"),
     ("reboot", "reboot the host (into a newly regenerated root, if one is staged)"),
     ("prune", "remove unused images and build cache"),
@@ -108,7 +107,7 @@ pub fn resolve<'a>(kind: &str, input: &str, options: &[&'a str]) -> &'a str {
 fn usage(hosts: &[String]) -> ! {
     println!("{} {}", ui::bold("usage:"), "infra <host|all> <command> [args]   (unique prefixes work everywhere)");
     println!("       infra secrets [encrypt | set <section.enc_name>] (edit secrets.toml) | infra rotate (replace the client key everywhere)");
-    println!("       infra update [images] [--check] (pin images to their newest tag of the same shape)");
+    println!("       infra update [images] [--check] [--breaking] (pin images to their newest tag of the same shape)");
     println!("       infra keygen [file] | infra daemon | infra local <command>\n");
     println!("{} {}", ui::bold("hosts:"), hosts.join(", "));
     println!("{}", ui::bold("commands:"));

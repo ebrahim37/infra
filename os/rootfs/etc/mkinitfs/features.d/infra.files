@@ -3,5 +3,5 @@
 /sbin/mkfs.ext4
 /sbin/e2fsck
 /bin/tar
-/usr/lib/infra/boot
+/usr/lib/infra/luks
 /usr/lib/infra/unlock

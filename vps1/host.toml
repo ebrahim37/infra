@@ -5,13 +5,17 @@ arch = "x86_64"
 boot = "efi"
 cmdline = "infra.key=remote"
 # linux-firmware-none: a VM needs no device firmware (linux-lts would pull in all of it)
-# tzdata for containers' `tz`
-packages = ["linux-lts", "linux-firmware-none", "systemd-boot", "tzdata"]
-# IPv4 comes from DHCP, IPv6 is static
+# qemu-guest-agent: clean shutdowns and consistent snapshots from netcup's panel
+packages = ["linux-lts", "linux-firmware-none", "systemd-boot", "qemu-guest-agent"]
+# the agent on its virtio port, found by name (no udev makes /dev/virtio-ports/), with only the
+# RPCs the panel needs: netcup cannot read files or run commands through it
+respawn = [
+    "/bin/sh -c 'exec qemu-ga -p /dev/$(basename $(dirname $(grep -lx org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name))) -a guest-sync,guest-sync-delimited,guest-ping,guest-info,guest-shutdown,guest-fsfreeze-status,guest-fsfreeze-freeze,guest-fsfreeze-thaw,guest-network-get-interfaces,guest-get-osinfo 2>&1 | logger -t qemu-ga'",
+]
+# IPv4 comes from DHCP, IPv6 is static (so router advertisements, which another VPS on the segment
+# could send, are ignored)
 ip = ["2a0a:4cc0:2000:9c0b::1/64 fe80::1"]
 dns = ["1.1.1.1", "1.0.0.1"]
 [sysctl]
-# IPv6 is static: no router advertisements (another VPS on the segment could send some)
-"net.ipv6.conf.default.accept_ra" = 0
 # rootless containers publish DNS (53) and HTTP(S) (80, 443)
 "net.ipv4.ip_unprivileged_port_start" = 53

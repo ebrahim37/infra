@@ -1,8 +1,0 @@
-#!/bin/sh
-# as root (sudo ~/scripts/croc), with its own config directory
-[ "$(id -u)" = 0 ] && root=-root
-mkdir -p "/var/tmp/croc${root:-}-config"
-CROC_CONFIG_DIR=/var/tmp/croc${root:-}-config \
-	CROC_SECRET="$(cat /etc/secrets/croc_secret)" \
-	CROC_PASS="$(cat /etc/secrets/croc_password)" \
-	/usr/bin/croc --disable-clipboard --relay "vps1.ebra.dev:53889" "$@"

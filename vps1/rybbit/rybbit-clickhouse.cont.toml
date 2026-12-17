@@ -1,12 +1,13 @@
 # rybbit's event store
-# every rybbit image is pinned together: see update-rybbit/SKILL.md
 include = "health.toml"
 image = "docker.io/clickhouse/clickhouse-server:26.3.17.4@sha256:85c434814ac8905e5648027ce926f74ab067edd6aadbccb6c0c165cd3571ea49"
 publish = ["127.0.0.1:54679:8123"]
 env-file = ["./env/clickhouse.env"]
 # lets the backend provision the least-privilege `rybbit_query` user (custom SQL queries,
 # dashboards) with SQL at startup
-env = ["CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1"]
+env = [
+    "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1",
+]
 volume = [
     "rybbit-clickhouse:/var/lib/clickhouse",
     "./clickhouse-config/network.xml:/etc/clickhouse-server/config.d/network.xml:ro",

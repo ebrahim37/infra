@@ -4,5 +4,7 @@ image = "docker.io/stremio/server:latest@sha256:23890ff94d00e1bee333e00518455419
 publish = ["11470:11470"]
 device = ["/dev/dri"]
 pre = [["sh", "-c", "chgrp infra /dev/dri/renderD* && chmod 0660 /dev/dri/renderD*"]]
-env = ["NO_CORS=1"]
+env = [
+    "NO_CORS=1",
+]
 volume = ["stremio-server-data:/root/.stremio-server"]

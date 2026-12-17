@@ -4,7 +4,7 @@
 set -u
 area() { stat -L -c %i /mapcache/active/area.json 2>/dev/null || echo none; }
 pids=""
-# PID 1 gets no default signal handling: stop cleanly on podman/systemd stop
+# PID 1 gets no default signal handling: stop cleanly on podman stop
 trap 'kill $pids 2>/dev/null; exit 0' TERM INT
 
 while :; do

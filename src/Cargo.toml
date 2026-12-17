@@ -2,7 +2,6 @@
 name = "infra"
 edition = "2024"
 
-# src/ is the crate, not a src/ of its own
 [[bin]]
 name = "infra"
 path = "main.rs"

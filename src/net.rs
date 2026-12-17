@@ -109,7 +109,7 @@ pub fn secrets_key(private_hex: &str) -> Result<String> {
     Ok(hex(&derive(private_hex, "infra secrets v1")?))
 }
 
-/// `kind` is "host", or "boot" for its initramfs (infra.key=remote)
+/// `kind` is "host", or "boot" for its initramfs (infra.key=remote or tpm)
 pub fn host_key(private_hex: &str, host: &str, kind: &str) -> Result<String> {
     Ok(hex(&derive(private_hex, &format!("infra {kind} v1 {host}"))?))
 }

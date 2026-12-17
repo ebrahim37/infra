@@ -1,0 +1,22 @@
+#!/bin/sh
+# pi with its state in PI_CODING_AGENT_DIR (the cnc's .bashrc sets /data/pi) and its config linked
+# in from ~/.config/pi
+set -eu
+d=${PI_CODING_AGENT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/pi}
+export PI_CODING_AGENT_DIR=$d
+export CLAUDE_CONFIG_DIR=$d/claude
+export NTFY_URL="${NTFY_URL:-http://100.64.0.1:2586/omp}"
+
+mkdir -p "$d"
+for f in settings.json web-search.json extensions; do
+	ln -sfn "$HOME/.config/pi/$f" "$d/$f"
+done
+
+# the next pi in PATH: pnpm's in the cnc, nixpkgs' on nixos
+self=$(cd "${0%/*}" && pwd)
+IFS=:
+for dir in $PATH; do
+	[ "$dir" != "$self" ] && [ -x "$dir/pi" ] && exec "$dir/pi" "$@"
+done
+echo "pi: no pi in PATH besides this wrapper" >&2
+exit 127

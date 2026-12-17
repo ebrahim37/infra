@@ -1,0 +1,65 @@
+#!/bin/sh
+# infra.key=tpm: the TPM keeps each root's LUKS key and boot key, sealed into BOOT's r<id>/
+#   tpm seal <dir> tpm [<values>]  seal the LUKS key (stdin) to PCRS: their current values, or
+#                                  those in <values> (as `tpm pcrs` writes them)
+#   tpm seal <dir> boot            seal the boot key (stdin) to no PCRs
+#   tpm unseal <dir> tpm|boot      print it, the LUKS key only if the PCRs match again
+#   tpm pcrs <file>                save the current values of PCRS
+#   tpm lock                       extend PCR 9, so nothing after the initramfs can unseal the LUKS key
+# a sealed key is <dir>/<name>.pub, .priv and .name
+#
+# the key crosses the TPM's bus encrypted, in sessions salted with the TPM's storage key, which a
+# chip posing as the TPM cannot match (its name, <name>.name, is checked)
+# the storage key is ECC: the RSA keys some infineon TPMs make can be factored (ROCA, CVE-2017-15361)
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# the raw device: the kernel's resource manager (tpmrm0) would end a session when the command that
+# started it exits, so each command's objects are flushed after it instead
+export TPM2TOOLS_TCTI=device:/dev/tpm0
+# firmware (0), systemd-boot and the kernel (4), secure boot state (7), initramfs (9) and command
+# line (12), the same list as src/pcr.rs
+PCRS=sha256:0,4,7,9,12
+
+tpm2_() {
+	tpm2 "$@" && tpm2 flushcontext -t
+}
+
+start_session() {
+	tpm2_ startauthsession -Q $1 -c $tmp/primary.ctx -n $key.name -S $tmp/session &&
+		tpm2_ sessionconfig -Q $2 $tmp/session
+}
+
+seal() {
+	attrs='fixedtpm|fixedparent|noda|userwithauth' policy=
+	if [ "$name" = tpm ]; then
+		tpm2_ createpolicy -Q --policy-pcr -l $PCRS ${values:+-f $values} -L $tmp/policy || return
+		attrs='fixedtpm|fixedparent|noda|adminwithpolicy' policy="-L $tmp/policy"
+	fi
+	tpm2_ readpublic -Q -c $tmp/primary.ctx -n $key.name &&
+		start_session --hmac-session --enable-decrypt &&
+		tpm2_ create -Q -C $tmp/primary.ctx -P session:$tmp/session $policy -a $attrs -i - -u $key.pub -r $key.priv
+}
+
+unseal() {
+	tpm2_ load -Q -C $tmp/primary.ctx -u $key.pub -r $key.priv -c $tmp/key.ctx || return
+	if [ "$name" = tpm ]; then
+		start_session --policy-session --enable-encrypt && tpm2_ policypcr -Q -S $tmp/session -l $PCRS
+	else
+		start_session --hmac-session --enable-encrypt
+	fi && tpm2_ unseal -c $tmp/key.ctx -p session:$tmp/session
+}
+
+case ${1:-} in
+seal | unseal)
+	op=$1 name=$3 values=${4:-}
+	key=$2/$name tmp=$(mktemp -d) r=0
+	tpm2_ createprimary -Q -C o -G ecc -c $tmp/primary.ctx && $op || r=1
+	# a failed command leaves its objects and sessions behind
+	tpm2 flushcontext -t && tpm2 flushcontext -l && tpm2 flushcontext -s || :
+	rm -rf $tmp
+	exit $r
+	;;
+pcrs) tpm2 pcrread -Q -o "$2" $PCRS ;;
+lock) tpm2 pcrextend 9:sha256=$(printf %064d 0) ;;
+*) echo "usage: tpm seal|unseal|pcrs|lock" >&2; exit 2 ;;
+esac

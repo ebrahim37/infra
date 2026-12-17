@@ -1,0 +1,10 @@
+#!/bin/sh
+# http <port> [http-server args]
+set -eu
+port=${1:?usage: http <port> [http-server args]}
+shift
+server=$(command -v http-server) || { echo "http: no http-server in PATH" >&2; exit 127; }
+exec sudo "$server" "$@" \
+	-p "$port" \
+	--log-ip \
+	--robots

@@ -3,6 +3,7 @@
 // arguments), each moves to the newest tag of the same shape (5.3 -> 5.4, v1.2.3 -> v1.2.4,
 // 1.2-alpine -> 1.3-alpine, never 5.3 -> 5.4.1, and a tag without a version such as `latest` keeps
 // its name) and is pinned to that tag's digest
+// a breaking change (a new major version, as semver) is only reported, unless --breaking is given
 // `check-updates = "digest"` keeps the tag (only its digest moves) and reports newer ones
 // `check-updates = false` leaves the declaration alone
 use crate::client::{walk, Repo};
@@ -135,25 +136,31 @@ fn name_tag(image: &str) -> (&str, &str) {
     name_tag.rsplit_once(':').filter(|(_, t)| !t.contains('/')).unwrap_or((name_tag, "latest"))
 }
 
-/// name, tag, the newest tag of that tag's shape, and registry
-fn newest(image: &str) -> Result<(String, String, String, Registry)> {
+/// name, tag, the newest tag of that shape without a breaking change, the newest of all, and registry
+fn newest(image: &str) -> Result<(String, String, String, String, Registry)> {
     let (name, tag) = name_tag(image);
     let mut reg = Registry::new(name);
-    let newest = match version(tag) {
-        Some((prefix, nums, suffix)) => reg.tags()?.into_iter()
-            .filter_map(|t| {
-                let (p, n, s) = version(&t)?;
-                (p == prefix && s == suffix && n.len() == nums.len() && n >= nums).then_some((n, t))
-            })
-            .max()
-            .map_or(tag.to_string(), |(_, t)| t),
-        None => tag.to_string(),
+    // as semver, the numbers up to the first nonzero one: 2.11 -> 3.0 and 0.2 -> 0.3 may break
+    let major = |n: &[u64]| n[..n.iter().position(|&x| x != 0).map_or(n.len(), |i| i + 1)].to_vec();
+    let (compatible, newest) = match version(tag) {
+        Some((prefix, nums, suffix)) => {
+            let found: Vec<_> = reg.tags()?.into_iter()
+                .filter_map(|t| {
+                    let (p, n, s) = version(&t)?;
+                    (p == prefix && s == suffix && n.len() == nums.len() && n >= nums).then_some((n, t))
+                })
+                .collect();
+            let pick = |all: bool| found.iter().filter(|(n, _)| all || major(n) == major(&nums)).max().map_or(tag.to_string(), |(_, t)| t.clone());
+            (pick(false), pick(true))
+        }
+        None => (tag.to_string(), tag.to_string()),
     };
-    Ok((name.into(), tag.into(), newest, reg))
+    Ok((name.into(), tag.into(), compatible, newest, reg))
 }
 
 pub fn update(repo: &Repo, args: &[String]) -> Result<i32> {
     let check = args.iter().any(|a| a == "--check");
+    let breaking = args.iter().any(|a| a == "--breaking");
     let pins = pins(repo)?;
     let mut labels: Vec<&str> = pins.iter().map(|p| p.label.as_str()).collect();
     labels.sort();
@@ -164,9 +171,9 @@ pub fn update(repo: &Repo, args: &[String]) -> Result<i32> {
         // its repository's last part, one declaration may have several images
         let short = name_tag(&p.image).0.rsplit('/').next().unwrap();
         let next = (|| -> Result<(String, String)> {
-            let (name, tag, newest, mut reg) = newest(&p.image)?;
-            let target = if p.digest_only { &tag } else { &newest };
-            let note = if p.digest_only && newest != tag { ui::cyan(&format!(" · {newest} is out")) } else { String::new() };
+            let (name, tag, compatible, newest, mut reg) = newest(&p.image)?;
+            let target = if p.digest_only { &tag } else if breaking { &newest } else { &compatible };
+            let note = if newest != *target { ui::cyan(&format!(" · {newest} is out")) } else { String::new() };
             Ok((format!("{name}:{target}@{}", reg.digest(target)?), note))
         })();
         match next {

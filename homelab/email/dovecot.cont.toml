@@ -2,5 +2,7 @@
 include = "../keep-id.toml"
 image = "docker.io/dovecot/dovecot:latest@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5"
 publish = ["31143:31143"]
-env = ["USER_PASSWORD=1234"]
+env = [
+    "USER_PASSWORD=1234",
+]
 volume = ["./dovecot.conf:/etc/dovecot/conf.d/99-email.conf:ro", "email-maildir:/srv/vmail:U"]

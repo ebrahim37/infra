@@ -1,0 +1,5 @@
+#!/bin/sh
+# viminfo in XDG_STATE_HOME instead of ~/.viminfo
+d=${XDG_STATE_HOME:-$HOME/.local/state}/vim
+mkdir -p "$d"
+exec vim -i "$d/viminfo" "$@"

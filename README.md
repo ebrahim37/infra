@@ -8,10 +8,11 @@ and reconciles containers declared in this repo.
 
 ```
 src/                   the Rust crate (client, host daemon, protocol) and its build.sh
-os/                    host root: package list, rootfs overlay, initramfs init, image builder
+os/                    host root: rootfs overlay, initramfs init, image builder
 <host>/host.toml       address, listen_port, arch, boot, cmdline, packages,
-                       ip ("addr/prefix [gateway]", static IPv4 replaces DHCP), dns,
+                       ip ("addr/prefix [gateway]", replaces dhcpcd for its family), dns,
                        sysctl (table, as the root's /etc/sysctl.d/90-host.conf),
+                       respawn (commands init keeps running, as inittab lines),
                        notify (where alerts go), include (shared pieces such as
                        shared/hosts.toml, like declarations')
 <host>/<stack>/<name>.cont.toml   container declarations (symlink shared stacks from shared/);
@@ -109,6 +110,10 @@ ext4 without `infra.key`) holding `/data` (`roots/`, `state/`, `volumes/`, `cont
 ### Platform status
 
 - **Pi 4 (`boot = "rpi"`)**: complete. Trial boots use the firmware's `tryboot`.
+- **Pi 5 (`boot = "rpi"`)**: untested. BOOT also gets the Pi 5 device trees (`bcm2712-*`), and
+  `linux-rpi` has its drivers built in, but no Pi 5 has booted it. `tryboot` and the OTP key
+  (`infra.key=otp`) work the same way on a Pi 5. Pi 3 and older are not supported: they have no
+  EEPROM bootloader (no `tryboot`) and no OTP private key.
 - **x86 (`boot = "efi"`)**: BOOT is the EFI system partition, booted by systemd-boot (host.toml
   `packages` must list `systemd-boot`; for a VM also `linux-firmware-none`, or `linux-lts` pulls in
   all firmware). Trial boots use its boot counting: a staged root's entry
@@ -128,12 +133,11 @@ them in its cnc):
 |---|---|
 | `plan [containers]` | Show what `apply` would change |
 | `apply [containers]` | Upload declarations + encrypted secrets.toml; create, recreate, start or remove containers to match |
-| `build <containers>` | Rebuild local images and recreate their containers |
-| `cnc reset` | Rebuild the host's cnc from scratch |
+| `build <containers> [--no-cache]` | Rebuild local images and recreate their containers; `--no-cache` rebuilds every layer (e.g. `build cnc --no-cache`) |
 | `regenerate [--infra-bin <path>]` | Build a fresh root (packages, kernel, initramfs); the next reboot tries it once |
 | `install [--infra-bin <path>]` | Build `out/<host>/disk.img` locally |
 | `infra secrets [encrypt \| set <section.enc_x>]` | Edit `secrets.toml` (see Secrets) |
-| `infra update [images] [--check]` | Pin images to the newest tag of the same shape (see Containers) |
+| `infra update [images] [--check] [--breaking]` | Pin images to the newest tag of the same shape (see Containers) |
 | `infra rotate` | Replace the client key and every key derived from it, everywhere (see below) |
 
 **Anywhere with `~/.config/infra/`** (any client, including every cnc):
@@ -147,7 +151,6 @@ them in its cnc):
 | `logs <container> [-f]` | Container logs |
 | `exec [container] [-t] -- argv` | Run a command on the host or in a container; no argv opens a shell (as another user: `exec c -t -- su user`) |
 | `attach <container>` | Attach to the main process (`tty`/`interactive` containers); Ctrl-P Ctrl-Q detaches |
-| `cnc` | Log into the host's cnc |
 | `copy-bin <path>` | Replace the host's infra binary (the daemon restarts); packages, kernel included, change only with `regenerate` |
 | `reboot` | Graceful: containers stopped, /data remounted read-only, staged root tried once |
 | `prune` | Remove unused images and build cache |
@@ -170,7 +173,7 @@ Logs: `infra <host> logs <container> [-f]` (container output, on disk, 10 MiB pe
 file only you can read, in tmpfs (`/dev/shm`) removed when the editor exits. Copies the editor makes
 itself are up to its config, as with `pass`: the cnc's vim and neovim configs keep no swap, undo or
 backup file and no viminfo/shada for files in `/dev/shm`; add the same to your own editor's config
-(see `shared/cnc/common/vimrc` and `.config/nvim/lua/opts.lua`). Saving encrypts every `enc_*` value (a string set as `enc_x = "..."` at the start
+(see `shared/cnc/files/vimrc` and `.config/nvim/lua/opts.lua`). Saving encrypts every `enc_*` value (a string set as `enc_x = "..."` at the start
 of a line, directly in a `[section]`) on its own, with ChaCha20-Poly1305 under a key derived
 from the client key, bound to its `section.key`; one written any other way is refused, so it never
 stays plain text. Declarations use `enc_x` as `{{ section.x }}`, which marks what uses it as secret;
@@ -207,12 +210,13 @@ themselves.
 ## Containers
 
 A declaration's keys are infra's (`image`, `build`, `from`, `packages`, `rootless` (true unless set to false), `volume`, `env-file`,
-`secret`, `pre`, `post`, `after`, `login`, `cmd`, `file-owner`, `check-updates`, `include`) or
+`secret`, `pre`, `after`, `cmd`, `file-owner`, `check-updates`, `include`) or
 podman flags (`network = "host"`, `tty = true`, ...). A declaration is `<name>.cont.toml`;
 `include = "../../shared/cnc/cnc.toml"` (or a list) takes another file's keys as if written in
 the declaration (paths stay relative to the declaration); the declaration's own keys, and later
 includes' keys, replace earlier ones, except lists (`volume`, `secret`, `pre`, `packages`, ...),
-which add up, included ones first. Command lines (`cmd`, `entrypoint`, `login`) are replaced.
+which add up, included ones first, and tables (`sysctl`, `from`, ...), whose keys merge the same
+way. Command lines (`cmd`, `entrypoint`) are replaced.
 host.toml includes pieces the same way (`shared/hosts.toml`). `after` waits for a dependency to run and, with a `health-cmd`, to be healthy
 (tailscale-client's: its tailnet address is up). Volumes: `name:/dst` → `/data/volumes/name`,
 `./path:/dst` → a rendered repo file or directory (a directory is always mounted read-only, so a
@@ -229,13 +233,21 @@ get pasta and may publish ports from 1024 up; a host that needs lower ones sets
 GPU render nodes (`/dev/dri/renderD*`) are root's only; a rootless container that uses the GPU
 gives them to the rootless user's group in its `pre` (homelab's stremio-server).
 
-Every cnc is `shared/cnc/cnc.toml` plus `shared/cnc/arch.toml` or `alpine.toml`; its `packages`
+Every cnc is `shared/cnc/cnc-x86.toml` (arch) or `cnc-arm.toml` (alpine) plus `shared/cnc/cnc.toml`; its `packages`
 (e.g. smartmontools, for `run-host smartctl -a /dev/sda`) are installed on top of the base image,
 from the repos or, on Arch, the AUR. A cnc mounts only the volumes its declaration lists (homelab's:
 the music ones its scripts use).
 
+Every cnc has pi (`~/scripts/pi`), with its logins, sessions and packages in
+`/data/pi` and its config from `shared/cnc/files/home/.config/pi` (linked into `/data/pi`).
+Logins: `/login openai-codex` in pi for ChatGPT, `claude-auth login` for Claude (pi-claude-bridge,
+models `claude-bridge/...`), `/login` → Google Antigravity (ACP) for Antigravity (not on Alpine: Google ships its server for
+glibc only, so the provider refuses to log in there). Its footer shows the active provider's remaining 5-hour and
+7-day quota, and it notifies `NTFY_URL` (vps1's `omp` topic) when it waits for you or is done.
+
 `build = [dirs]` merges the directories into one build context with a `Containerfile` at its
-root. Base images go in the declaration, as build arguments: `from = { BASE = "alpine:3.24@sha256:..." }`
+root, or `containerfile = '''...'''` writes it there (on its own it builds from an empty context); a list's pieces, which includes add up, are joined
+in include order (a cnc's starts in cnc-x86.toml or cnc-arm.toml and ends in cnc.toml). Base images go in the declaration, as build arguments: `from = { BASE = "alpine:3.24@sha256:..." }`
 with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of a multi-stage build);
 `packages = [...]` is the build argument `PACKAGES` (the names, space-separated).
 
@@ -253,7 +265,9 @@ Images are pinned by digest: `image = "repo:1.2.3@sha256:..."`, and so are `from
 `infra update [names] [--check]` (in the repo, for every host at once) moves each to the newest
 tag of the same shape (`5.3` → `5.4`, never `5.4.1`; `v1.2.3` → `v1.2.4`; `1.2-alpine` →
 `1.3-alpine`; a tag like `latest` only gets a new digest) and pins its digest; `--check` only
-lists the changes. Then `apply` to the hosts. `check-updates = "digest"` keeps the tag (only its
+lists the changes. Then `apply` to the hosts. A breaking change, as semver has it (`2.11` → `3.0`,
+`0.2` → `0.3`, `16` → `17`), is only reported (`caddy 2.11.9 (unchanged) · 3.0.0 is out`) unless
+`--breaking` is given. `check-updates = "digest"` keeps the tag (only its
 digest moves) and reports newer ones (`tinyauth v5-distroless (unchanged) · v6-distroless is
 out`): for images whose upgrades are planned by hand. `check-updates = false` leaves a
 declaration alone.

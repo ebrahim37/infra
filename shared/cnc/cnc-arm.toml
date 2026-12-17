@@ -1,0 +1,73 @@
+from = { BASE = "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc" }
+# crun starts openrc-init in a leaf cgroup, so controllers can be delegated to nested containers
+annotation = ["run.oci.delegate-cgroup=init"]
+containerfile = ['''
+ARG BASE
+FROM $BASE
+
+RUN apk add --no-cache \
+		bash \
+		btop \
+		build-base \
+		busybox-openrc \
+		clang-extra-tools \
+		croc \
+		curl \
+		eza \
+		# for pi
+		fd \
+		git \
+		iproute2 \
+		less \
+		lsblk \
+		ncdu \
+		ncurses-terminfo \
+		neovim \
+		# nested podman's network firewall
+		nftables \
+		npm \
+		openrc-init \
+		openssh-client-default \
+		openssh-server-pam \
+		pam-rundir \
+		plocate \
+		pnpm \
+		podman \
+		python3 \
+		# for pi
+		ripgrep \
+		sudo \
+		tmux \
+		# cnc.toml sets TZ
+		tzdata \
+		# for nvim mason
+		unzip \
+		vim \
+		waypipe \
+		xwayland \
+		xwayland-satellite
+
+RUN addgroup -g 1000 ebrahim \
+	&& adduser -D -u 1000 -G ebrahim -s /bin/bash ebrahim \
+	&& addgroup ebrahim wheel \
+	&& passwd -d ebrahim \
+	&& printf '%s\n' '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-wheel-nopasswd
+
+# need PAM so /run/user/1000 gets made on login (for rootless podman, waypipe)
+# only generate keys of the secret key's type, if it's missing
+RUN printf '%s\n' 'SSHD_BINARY=/usr/sbin/sshd.pam' 'key_types_to_generate="mldsa44-ed25519"' > /etc/conf.d/sshd \
+	&& rc-update add syslog boot \
+	&& rc-update add cgroups \
+	&& rc-update add sshd default \
+	&& rm -f /etc/motd
+
+COPY vimrc /etc/vim/vimrc
+
+# how cnc.toml installs the host's own packages
+COPY --chmod=0755 <<'EOF' /usr/local/bin/install-packages
+#!/bin/sh
+exec apk add --no-cache "$@"
+EOF
+
+ENTRYPOINT ["/sbin/openrc-init"]
+''']

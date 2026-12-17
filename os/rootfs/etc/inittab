@@ -1,9 +1,11 @@
 # busybox init: rc sets the system up, then init supervises these processes
-::sysinit:/etc/infra/rc start
+::sysinit:/usr/lib/infra/rc start
+
 ::respawn:/sbin/syslogd -n -C1024
-::respawn:/usr/sbin/chronyd -n
+::respawn:/usr/sbin/chronyd -n -f /usr/lib/infra/chrony.conf
 ::respawn:/bin/sh -c 'exec /usr/bin/infra daemon 2>&1 | tee /dev/console | /usr/bin/logger -t infra'
 # restarts containers that stopped by themselves and sends alerts
 ::respawn:/bin/sh -c 'exec /usr/bin/infra local watch 2>&1 | /usr/bin/logger -t infra-watch'
+
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/etc/infra/rc stop
+::shutdown:/usr/lib/infra/rc stop

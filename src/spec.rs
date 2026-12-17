@@ -52,10 +52,8 @@ pub struct Container {
     pub cmd: Vec<String>,
     pub after: Vec<String>,
     pub pre: Vec<Vec<String>>,
-    pub post: Vec<Vec<String>>,
     pub volumes: Vec<String>,
     pub files: Vec<File>,
-    pub login: Vec<String>,
     pub health: bool,
     pub file_owner: Option<u32>,
     // new fields are left out while unset, the serialized container is its revision
@@ -232,7 +230,7 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
         let mut list = || -> Result<Vec<String>> { strings(value, key)?.iter().map(|s| r(s)).collect() };
         match key.as_str() {
             "image" => c.image = r(value.as_str().ok_or("image: expected a string")?)?,
-            "build" => {}
+            "build" | "containerfile" => {}
             "from" => {
                 for (arg, image) in value.as_table().ok_or("from: expected a table of build arguments")? {
                     c.build_args.push(format!("{arg}={}", image.as_str().ok_or("from: expected image references")?));
@@ -245,11 +243,9 @@ fn container(src: &Source, vars: &Value) -> Result<(Container, bool)> {
             "file-owner" => c.file_owner = Some(value.as_integer().and_then(|i| u32::try_from(i).ok()).filter(|u| *u != u32::MAX).ok_or("file-owner: expected a uid")?),
             "after" => c.after = list()?,
             "cmd" => c.cmd = list()?,
-            "login" => c.login = list()?,
-            "pre" | "post" => {
+            "pre" => {
                 let cmds = value.as_array().ok_or(format!("{key}: expected an array of argv arrays"))?;
-                let cmds = cmds.iter().map(|a| strings(a, key)?.iter().map(|s| r(s)).collect()).collect::<Result<_>>()?;
-                if key == "pre" { c.pre = cmds } else { c.post = cmds }
+                c.pre = cmds.iter().map(|a| strings(a, key)?.iter().map(|s| r(s)).collect()).collect::<Result<_>>()?;
             }
             "secret" => {
                 for spec in strings(value, key)? {
@@ -368,9 +364,6 @@ pub fn validate(containers: &[Container]) -> Result<Vec<&Container>> {
     let by_name: BTreeMap<&str, &Container> = containers.iter().map(|c| (c.name.as_str(), c)).collect();
     if by_name.len() != containers.len() {
         return Err("duplicate container names".into());
-    }
-    if containers.iter().filter(|c| !c.login.is_empty()).count() > 1 {
-        return Err("only one cnc container (with `login`) is allowed per host".into());
     }
     let mut order = vec![];
     let mut state = BTreeMap::new(); // 1 = visiting, 2 = done

@@ -1,3 +1,0 @@
-#!/bin/sh
-export npm_config_cache=/var/tmp/npm-cache
-exec /usr/bin/npm "$@"

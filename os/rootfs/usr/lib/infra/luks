@@ -1,0 +1,94 @@
+#!/bin/sh
+# the data volume's LUKS keys
+#   luks own-key       print the key the disk opens with by itself, fail if it has none
+#   luks program-otp   write a new random key into the pi's OTP (one-time, irreversible)
+#   luks apply <file>  apply the client's derived keys (sync, regenerate and rotate send <file>)
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+arg() {
+	for a in $(cat /proc/cmdline); do
+		case $a in "$1="*) echo "${a#*=}"; return ;; esac
+	done
+}
+
+# the pi's OTP private key: 64 hex characters, all zeros when nothing was programmed
+otp() {
+	vcmailbox 0x00030081 40 40 0 8 0 0 0 0 0 0 0 0 | sed 's/0x//g' | awk '{for (i = 8; i < 16; i++) printf "%s", $i}'
+}
+
+# the OTP's (infra.key=otp), or a file's (infra.key=file:<path>, QEMU tests, read from what the
+# initramfs already sees, e.g. fw_cfg)
+own_key() {
+	mode=$(arg infra.key)
+	case $mode in
+	otp) k=$(otp) ;;
+	file:*) k=$(cat "${mode#file:}" 2>/dev/null || true) ;;
+	*) k= ;;
+	esac
+	# a blank OTP reads as zeros
+	printf '%s\n' "$k" | grep -v '^0*$'
+}
+
+program_otp() {
+	echo "infra: programming a new random key into the OTP (one-time, irreversible)"
+	# this early, urandom may not be seeded yet, and this key is permanent
+	k=$(head -c 32 /dev/random | od -An -tx1 | tr -d ' \n')
+	vcmailbox 0x00038081 40 40 0 8 $(echo "$k" | sed 's/......../0x& /g') >/dev/null || { echo "infra: OTP write failed" >&2; exit 1; }
+	[ "$(otp)" = "$k" ] || { echo "infra: OTP readback mismatch" >&2; exit 1; }
+}
+
+# every keyed disk opens with a key derived from the client key: a remote or tpm one only with it,
+# an otp one also with it as its recovery key (`infra <host> recovery-key`)
+# <file> has lines "key|add|remove <hex>":
+#   key     the current client key's, which must open the disk (an otp disk gets it added)
+#   add     key.next's during a rotation, added
+#   remove  key.old's during a rotation, removed
+apply() {
+	dev=$(cryptsetup status data | sed -n 's/^ *device: *//p')
+	while read -r op k; do
+		case $op in
+		key)
+			current=$k
+			opens "$current" && continue
+			if own=$(own_key) && add_key "$own" "$current"; then
+				echo "infra: added the recovery key (\`infra <host> recovery-key\` prints it)"
+			else
+				echo "infra: the client key's LUKS key does not open $dev, unlock would fail" >&2
+				return 1
+			fi
+			;;
+		add)
+			opens "$k" && continue
+			add_key "$current" "$k" || return 1
+			echo "infra: added key.next's LUKS key"
+			;;
+		remove)
+			opens "$k" || continue
+			printf %s "$k" | cryptsetup luksRemoveKey --key-file=- "$dev" || return 1
+			echo "infra: removed key.old's LUKS key"
+			;;
+		esac
+	done < "$1"
+}
+
+opens() {
+	printf %s "$1" | cryptsetup open --test-passphrase --key-file=- "$dev" 2>/dev/null
+}
+
+# adds key $2, unlocking with key $1
+add_key() {
+	mkdir -p /run/infra
+	(umask 077; printf %s "$2" > /run/infra/luks.new)
+	r=0
+	printf %s "$1" | cryptsetup luksAddKey --key-file=- "$dev" /run/infra/luks.new || r=1
+	rm -f /run/infra/luks.new
+	return $r
+}
+
+case ${1:-} in
+own-key) own_key ;;
+program-otp) program_otp ;;
+apply) apply "$2" ;;
+*) echo "usage: luks own-key|program-otp|apply <file>" >&2; exit 2 ;;
+esac

@@ -211,24 +211,19 @@ fn ensure_volumes(c: &Container) -> Result<()> {
     Ok(())
 }
 
-fn hooks(cmds: &[Vec<String>]) -> Result<()> {
-    for argv in cmds {
-        run(Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()))?;
-    }
-    Ok(())
-}
-
 /// `pre` comes before create too, it may make host paths the container mounts
 fn start(c: &Container, create: Option<&str>) -> Result<()> {
     let _ = std::fs::remove_file(format!("{STOPPED}/{}", c.name));
-    hooks(&c.pre)?;
+    for argv in &c.pre {
+        run(Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()))?;
+    }
     if let Some(rev) = create {
         let mut cmd = podman(c.rootless);
         cmd.args(["create", "--name", &c.name, "--label", "infra.managed=1", "--label", &format!("infra.revision={rev}")]);
         output(cmd.args(&c.args).arg(&c.image).args(&c.cmd))?;
     }
     output(podman(c.rootless).args(["start", &c.name]))?;
-    hooks(&c.post)
+    Ok(())
 }
 
 fn wait_ready(c: &Container) -> Result<()> {
@@ -581,7 +576,7 @@ fn current_root() -> Result<u32> {
 }
 
 /// applies client::key_files in place, for sync, regenerate and each step of `infra rotate`: LUKS
-/// keys (see boot luks), trusted client keys and relays in every root, the applied secrets.toml
+/// keys (see os/rootfs/usr/lib/infra/luks), trusted client keys and relays in every root, the applied secrets.toml
 /// re-encrypted for a new secrets key, and a remote-unlock initramfs (running and staged root)
 /// rebuilt when its boot key, clients or relays changed
 /// with `sync`, config/ (client key, host addresses) is added to the cnc's /data/infra/config
@@ -590,7 +585,7 @@ fn rekey(src: &str) -> Result<()> {
     let current = current_root()?;
     // by the disk, like boot stage: host.toml's infra.key may have changed since install
     if std::path::Path::new("/dev/mapper/data").exists() {
-        run(Command::new("/usr/lib/infra/boot").args(["luks", &format!("{src}/luks")]))?;
+        run(Command::new("/usr/lib/infra/luks").args(["apply", &format!("{src}/luks")]))?;
         // infra.key=tpm: boot stage seals it to each root it stages (see pcr.rs), on the volume it
         // opens, readable by root only, who can read the volume's key from the kernel anyway
         if cmdline("infra.key").as_deref() == Some("tpm") {
@@ -650,8 +645,8 @@ fn rekey(src: &str) -> Result<()> {
     Ok(())
 }
 
-/// e.g. a remote-unlock initramfs, which holds the root's boot key and infra binary
-/// the running root is staged as the default, another one as the staged trial
+/// stages root r's boot files again (e.g. a remote-unlock initramfs, which holds the root's boot
+/// key and infra binary): the running root as the default, another one as the staged trial
 fn restage_root(r: u32, current: u32) -> Result<()> {
     if r == current {
         return run(Command::new("/usr/lib/infra/boot").args(["stage", "/", &r.to_string()]));
@@ -755,16 +750,13 @@ pub fn local(args: &[String]) -> i32 {
                 }
                 Err(p.arg(&c.name).exec().into())
             }
-            "exec" | "cnc" => {
+            "exec" => {
                 let m = desired()?.containers;
-                let (c, argv, tty) = if cmd == "cnc" {
-                    let c = m.iter().find(|c| !c.login.is_empty()).ok_or("this host has no cnc container")?;
-                    (c, c.login.clone(), true)
-                } else {
-                    let dash = rest.iter().position(|a| a == "--").ok_or("usage: exec <container> [-t] -- argv")?;
-                    // only before `--`, after it -t belongs to the command
-                    (find(&m, &rest[0]), rest[dash + 1..].to_vec(), rest[..dash].iter().any(|a| a == "-t"))
-                };
+                let dash = rest.iter().position(|a| a == "--").ok_or("usage: exec <container> [-t] -- argv")?;
+                let c = find(&m, &rest[0]);
+                let argv = &rest[dash + 1..];
+                // only before `--`, after it -t belongs to the command
+                let tty = rest[..dash].iter().any(|a| a == "-t");
                 let mut p = podman(c.rootless);
                 p.args(["exec", if tty { "-it" } else { "-i" }, "--detach-keys="]);
                 if let Ok(term) = std::env::var("TERM") {

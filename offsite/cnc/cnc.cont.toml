@@ -1,4 +1,4 @@
-# offsite's cnc (alpine), with what format-usb and `run-host smartctl` need
-include = ["../../shared/cnc/cnc.toml", "../../shared/cnc/alpine.toml"]
-build = ["../../shared/cnc/common", "../../shared/cnc/alpine"]
+# with what format-usb and `run-host smartctl` need
+include = ["../../shared/cnc/cnc-arm.toml", "../../shared/cnc/cnc.toml"]
+build = ["../../shared/cnc/files"]
 packages = ["exfatprogs", "smartmontools", "wipefs"]

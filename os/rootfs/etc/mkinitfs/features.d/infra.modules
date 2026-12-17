@@ -1,4 +1,1 @@
-kernel/drivers/md/dm-crypt.ko*
-kernel/fs/ext4
-kernel/drivers/usb/storage
 kernel/drivers/firmware/qemu_fw_cfg.ko*

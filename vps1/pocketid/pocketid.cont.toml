@@ -3,7 +3,11 @@ image = "ghcr.io/pocket-id/pocket-id:v2-distroless@sha256:6a0045a89b80fa6624c091
 check-updates = "digest"
 after = ["caddy"]
 publish = ["127.0.0.1:18467:1411"]
-env = ["APP_URL=https://auth.{{ shared.base_domain }}", "ENCRYPTION_KEY={{ vps1.pocketid_encryption_key }}", "TRUST_PROXY=true"]
+env = [
+    "APP_URL=https://auth.{{ shared.base_domain }}",
+    "ENCRYPTION_KEY={{ vps1.pocketid_encryption_key }}",
+    "TRUST_PROXY=true",
+]
 volume = ["pocketid-data:/app/data:U"]
 health-cmd = '["/app/pocket-id", "healthcheck"]'
 health-interval = "5s"

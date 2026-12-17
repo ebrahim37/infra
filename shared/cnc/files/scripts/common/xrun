@@ -1,0 +1,17 @@
+#!/bin/sh
+# xrun <app> [args]: an X app through waypipe (`waypipe ssh <host> xrun <app>`), xwayland-satellite
+# on a free display turns its windows into wayland ones
+set -eu
+[ -n "${WAYLAND_DISPLAY:-}" ] || { echo "xrun: no WAYLAND_DISPLAY, run it through waypipe" >&2; exit 1; }
+n=1
+while [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ]; do n=$((n + 1)); done
+xwayland-satellite ":$n" >/dev/null 2>&1 &
+s=$!
+trap 'kill $s 2>/dev/null' EXIT INT TERM
+i=0
+until [ -S "/tmp/.X11-unix/X$n" ]; do
+	i=$((i + 1))
+	[ $i -le 100 ] || { echo "xrun: xwayland-satellite did not start" >&2; exit 1; }
+	sleep 0.1
+done
+DISPLAY=:$n "$@"

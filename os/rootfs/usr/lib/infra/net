@@ -1,31 +1,53 @@
 #!/bin/sh
-# brings up the ethernet interfaces (e*), for rc and the initramfs (infra.key=remote): DHCP on each,
-# host.toml's static `ip` addresses on the first in name order (a static IPv4 address replaces its
-# DHCP), and its `dns` servers (instead of DHCP's)
+# brings up the ethernet interfaces (e*), for rc and the initramfs (infra.key=remote)
+# each gets DHCPv4 and IPv6 (SLAAC, DHCPv6) from dhcpcd, except that host.toml's static `ip`
+# addresses go on the first interface (in name order) and replace dhcpcd there for their family
+# host.toml's `dns` servers replace those from DHCP
 . /etc/infra/host.env
 modprobe -q ipv6
-if [ -n "${DNS:-}" ]; then
-	mkdir -p /etc/udhcpc
-	echo RESOLV_CONF=no > /etc/udhcpc/udhcpc.conf
+
+keep_resolv_conf=
+if [ -n "$DNS" ]; then
 	printf 'nameserver %s\n' $DNS > /etc/resolv.conf
+	# skips dhcpcd's hook that writes resolv.conf
+	keep_resolv_conf="-C resolv.conf"
 fi
+
+# adds $IP's addresses to interface $1, each "address/prefix,gateway" (the gateway may be empty)
+add_static() {
+	for entry in $IP; do
+		address=${entry%,*} gateway=${entry#*,}
+		ip addr add "$address" dev "$1"
+		if [ -n "$gateway" ]; then
+			ip route add default via "$gateway" dev "$1"
+		fi
+		case $address in
+		*:*) static6=1 ;;
+		*) static4=1 ;;
+		esac
+	done
+}
+
 first=1
-for dev in /sys/class/net/e*; do
-	[ -e "$dev" ] || continue
-	dev=${dev##*/} dhcp=1
-	# the sysctl default for new interfaces (2 in sysctl.d/10-infra.conf: SLAAC despite forwarding)
-	# never reaches these, they exist before rc loads it
-	ra=/proc/sys/net/ipv6/conf
-	[ ! -e "$ra/$dev" ] || cat "$ra/default/accept_ra" > "$ra/$dev/accept_ra"
+for dev in $(ls /sys/class/net | grep '^e'); do
+	static4= static6=
 	ip link set "$dev" up
 	if [ -n "$first" ]; then
+		add_static "$dev"
 		first=
-		# "address/prefix,gateway", the gateway may be empty
-		for e in ${IP:-}; do
-			ip addr add "${e%,*}" dev "$dev"
-			[ -z "${e#*,}" ] || ip route add default via "${e#*,}" dev "$dev"
-			case ${e%,*} in *:*) ;; *) dhcp= ;; esac
-		done
 	fi
-	[ -z "$dhcp" ] || udhcpc -b -S -i "$dev" -x "hostname:$HOST" >/dev/null 2>&1
+	if [ -n "$static6" ]; then
+		# no SLAAC from the kernel either (dhcpcd turns it off only where it does SLAAC itself)
+		echo 0 > "/proc/sys/net/ipv6/conf/$dev/accept_ra"
+	fi
+	if [ -n "$static4" ] && [ -n "$static6" ]; then
+		continue
+	elif [ -n "$static4" ]; then
+		family=-6
+	elif [ -n "$static6" ]; then
+		family=-4
+	else
+		family=
+	fi
+	dhcpcd -f /usr/lib/infra/dhcpcd.conf -b -q $family $keep_resolv_conf -h "$HOST" "$dev"
 done

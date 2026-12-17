@@ -20,8 +20,8 @@ fn config_path(name: &str) -> PathBuf {
     Path::new(&default_key_path()).with_file_name(name)
 }
 
-/// what the client knows without the repo: HOSTS/<host> holds the host's addresses, written by
-/// runs inside the repo from host.toml
+/// what the client knows without the repo: HOSTS/<host> holds the host's addresses, remembered
+/// from host.toml whenever the client runs inside the repo
 /// host keys need no such file, they are derived from the client key (see host_keys)
 const HOSTS: &str = "hosts";
 
@@ -81,12 +81,15 @@ pub struct HostConfig {
     pub listen_port: Option<u16>,
     pub arch: String,
     pub boot: String,
+    /// the alpine release hosts run (its tag) and the image `install` builds their disk images in
+    /// (see os/mkimage)
+    pub image: String,
     #[serde(default)]
     pub cmdline: String,
     #[serde(default)]
     pub packages: Vec<String>,
-    /// static addresses on the first ethernet interface, "address/prefix [gateway]", a static IPv4
-    /// address replaces DHCP there
+    /// static addresses on the first ethernet interface, "address/prefix [gateway]", each replaces
+    /// dhcpcd for its family there
     #[serde(default)]
     pub ip: Vec<String>,
     /// instead of DHCP's
@@ -94,6 +97,9 @@ pub struct HostConfig {
     pub dns: Vec<String>,
     #[serde(default)]
     pub sysctl: BTreeMap<String, toml::Value>,
+    /// processes init keeps running, as inittab's `::respawn:` lines
+    #[serde(default)]
+    pub respawn: Vec<String>,
     /// rendered by the host, like declarations
     pub notify: Option<crate::spec::Notify>,
 }
@@ -109,7 +115,7 @@ pub struct Repo {
 impl Repo {
     pub fn find() -> Option<Repo> {
         let start = std::env::var("INFRA_REPO").map(PathBuf::from).unwrap_or_else(|_| std::env::current_dir().unwrap());
-        start.ancestors().find(|d| d.join("os/packages").exists()).map(|root| Repo { root: root.to_path_buf() })
+        start.ancestors().find(|d| d.join("os/build-root").exists()).map(|root| Repo { root: root.to_path_buf() })
     }
 
     pub fn hosts(&self) -> Vec<String> {
@@ -195,7 +201,7 @@ fn append_dir(b: &mut Vec<u8>, prefix: &str, dir: &Path, mut digest: Option<&mut
 /// `include = "file"` (or a list, relative to the including file) takes the keys of shared pieces
 /// first, as if written in the including file (a declaration's `./` and build paths are relative to
 /// it too), its own keys and later includes' replace earlier ones, except lists (`volume`,
-/// `packages`, ...), which add up, command lines (`cmd`, `entrypoint`, `login`) are replaced too
+/// `packages`, ...), which add up, command lines (`cmd`, `entrypoint`) are replaced too
 pub fn with_includes(path: &Path) -> Result<toml::Table> {
     let mut own = read_toml(path)?;
     let mut table = toml::Table::new();
@@ -212,10 +218,11 @@ pub fn with_includes(path: &Path) -> Result<toml::Table> {
 }
 
 fn merge(table: &mut toml::Table, keys: toml::Table) {
-    use toml::Value::{Array, String};
+    use toml::Value::{Array, String, Table};
     for (k, v) in keys {
         match (table.get_mut(&k), v) {
-            (Some(old @ (Array(_) | String(_))), v @ (Array(_) | String(_))) if (old.is_array() || v.is_array()) && !["cmd", "entrypoint", "login"].contains(&k.as_str()) => {
+            (Some(Table(old)), Table(new)) => merge(old, new),
+            (Some(old @ (Array(_) | String(_))), v @ (Array(_) | String(_))) if (old.is_array() || v.is_array()) && !["cmd", "entrypoint"].contains(&k.as_str()) => {
                 let list = |v: toml::Value| if let Array(a) = v { a } else { vec![v] };
                 *old = Array([list(old.clone()), list(v)].concat());
             }
@@ -245,11 +252,29 @@ fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
             }
         }
     }
-    let Some(build) = src.table.get("build") else { return Ok((src, None)) };
+    // a containerfile without build dirs builds from an empty context
+    let dirs = match src.table.get("build") {
+        Some(build) => strings(build, "build")?,
+        None if src.table.contains_key("containerfile") => vec![],
+        None => return Ok((src, None)),
+    };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut ctx = vec![];
-    for d in strings(build, "build")? {
+    for d in &dirs {
         append_dir(&mut ctx, "", &dir.join(d), Some(&mut digest))?;
+    }
+    // `containerfile = '''...'''` is the context's Containerfile, written out
+    // a list's pieces (each include's, which add up) are joined in include order
+    if let Some(text) = src.table.get("containerfile") {
+        let text = strings(text, "containerfile")?.join("\n");
+        if let Some(d) = dirs.iter().find(|d| dir.join(d).join("Containerfile").exists()) {
+            return Err(format!("{d}: has a Containerfile, and the declaration sets containerfile too").into());
+        }
+        let mode: u32 = 0o644;
+        for part in [&b"Containerfile"[..], &[0], &mode.to_be_bytes(), &(text.len() as u64).to_be_bytes(), text.as_bytes()] {
+            digest.update(part);
+        }
+        append(&mut ctx, "Containerfile", text.as_bytes(), mode);
     }
     if let Some(from) = src.table.get("from") {
         digest.update(&serde_json::to_vec(from)?);
@@ -312,7 +337,7 @@ fn rotation_key(suffix: &str) -> Option<String> {
 
 /// what a host gets with sync, regenerate and rotate: the client keys it trusts (ours, and key.next
 /// during a rotation), the relays, the keys derived from ours, and the LUKS keys the disk must open
-/// with (ours), gets (key.next) or loses (key.old), see the host's `boot luks`
+/// with (ours), gets (key.next) or loses (key.old), see the host's `luks apply`
 /// an `install` image gets only the first three, with its install key as identity and boot key, so
 /// the image is worthless once `sync` has replaced both (and restaged a remote-unlock initramfs)
 fn key_files(b: &mut Vec<u8>, host: &str, install: Option<&str>) -> Result<()> {
@@ -342,16 +367,13 @@ fn key_files(b: &mut Vec<u8>, host: &str, install: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// os/builder.toml's pinned alpine image (see os/mkimage), and its release, which hosts run too
-fn builder(repo: &Repo) -> Result<(String, String)> {
-    let path = repo.root.join("os/builder.toml");
-    let table: toml::Table = std::fs::read_to_string(&path)?.parse()?;
-    let image = table.get("image").and_then(|v| v.as_str()).unwrap_or_default();
-    let release = image.split_once(":").and_then(|(_, t)| t.split_once('@'))
+/// the alpine release of the host's image
+fn release<'a>(host: &str, h: &'a HostConfig) -> Result<&'a str> {
+    let release = h.image.split_once(":").and_then(|(_, t)| t.split_once('@'))
         .filter(|(t, _)| t.split('.').count() == 2 && t.split('.').all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())));
     match release {
-        Some((release, _)) => Ok((image.to_string(), release.to_string())),
-        None => Err(format!("{}: expected image = \"docker.io/library/alpine:<major>.<minor>@sha256:...\" (run `infra update builder`)", path.display()).into()),
+        Some((release, _)) => Ok(release),
+        None => Err(format!("{host}/host.toml: expected image = \"docker.io/library/alpine:<major>.<minor>@sha256:...\"").into()),
     }
 }
 
@@ -368,7 +390,7 @@ fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str
         [a] if a.contains('/') => Ok(format!("{a},")),
         _ => Err(format!("{host}/host.toml: ip '{e}': expected \"address/prefix [gateway]\"")),
     }).collect::<std::result::Result<Vec<_>, _>>()?;
-    let (_, release) = builder(repo)?;
+    let release = release(host, &h)?;
     let env = format!("HOST='{host}'\nARCH='{}'\nBOOT='{}'\nRELEASE='v{release}'\nPACKAGES='{}'\nCMDLINE='{}'\nPORT='{port}'\nIP='{}'\nDNS='{}'\n",
         h.arch, h.boot, h.packages.join(" "), h.cmdline, ip.join(" "), h.dns.join(" "));
     append(&mut b, "host.env", env.as_bytes(), 0o644);
@@ -381,6 +403,10 @@ fn os_bundle(repo: &Repo, host: &str, bin: Option<Vec<u8>>, install: Option<&str
         }
     }
     append(&mut b, "sysctl.conf", sysctl.as_bytes(), 0o644);
+    if h.respawn.iter().any(|c| c.contains('\n')) {
+        return Err(format!("{host}/host.toml: respawn: expected one line per command").into());
+    }
+    append(&mut b, "inittab", h.respawn.iter().map(|c| format!("::respawn:{c}\n")).collect::<String>().as_bytes(), 0o644);
     if let Some(bin) = bin {
         append(&mut b, "infra", &bin, 0o755);
     }
@@ -447,7 +473,10 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
             let input = bundle(r, host, &n)?;
             let mut argv = local(&[if cmd == "plan" { "plan" } else { "apply" }]);
             if cmd == "build" {
-                argv.push("--build".into());
+                argv.extend(["--build".into(), "--recreate".into()]);
+                if flags.contains(&"--no-cache") {
+                    argv.push("--no-cache".into());
+                }
             }
             argv.extend(n);
             remote(repo, host, argv, Some(input), false)
@@ -475,15 +504,6 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
             };
             remote(repo, host, argv, None, tty)
         }
-        "cnc" => match words.as_slice() {
-            [] => remote(repo, host, local(&["cnc"]), None, true),
-            ["reset"] => {
-                let cnc = cnc_name(repo_()?, host)?;
-                let input = bundle(repo_()?, host, std::slice::from_ref(&cnc))?;
-                remote(repo, host, local(&["apply", "--build", "--no-cache", "--recreate", &cnc]), Some(input), false)
-            }
-            _ => die("usage: infra <host> cnc [reset]"),
-        },
         "copy-bin" => {
             let [path] = words.as_slice() else { die("usage: infra <host> copy-bin <path>") };
             remote(repo, host, local(&["copy-bin"]), Some(std::fs::read(path).at(path)?), false)
@@ -506,15 +526,6 @@ pub fn run(repo: Option<&Repo>, host: &str, cmd: &str, args: &[String]) -> Resul
         }
         _ => unreachable!(),
     }
-}
-
-fn cnc_name(repo: &Repo, host: &str) -> Result<String> {
-    for (name, path) in repo.declarations(host)? {
-        if with_includes(&path)?.contains_key("login") {
-            return Ok(name);
-        }
-    }
-    Err(format!("{host} has no cnc container (a declaration with `login`)").into())
 }
 
 fn unlock(repo: Option<&Repo>, host: &str) -> Result<i32> {
@@ -680,7 +691,6 @@ pub fn rotate(repo: &Repo) -> Result<i32> {
 
 fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
     let h = repo.host(host)?;
-    let (image, _) = builder(repo)?;
     let (install_key, _) = net::keygen();
     let work = repo.root.join("out").join(host);
     let _ = std::fs::remove_dir_all(&work);
@@ -692,7 +702,7 @@ fn install(repo: &Repo, host: &str, bin: Vec<u8>) -> Result<i32> {
     let status = std::process::Command::new("podman")
         .args(["run", "--rm", "--platform", platform, "--security-opt", "label=disable"])
         .arg(format!("--volume={}:/work", work.display()))
-        .arg(image)
+        .arg(&h.image)
         .args(["sh", "/work/src/os/mkimage", "/work"])
         .status()?;
     // only disk.img stays, the rest holds the host's keys (mkimage removes boot/ and root/)

@@ -1,4 +1,2 @@
-# vps1's cnc (arch)
-# its /data also holds ~/projs, which the projs containers run
-include = ["../../shared/cnc/cnc.toml", "../../shared/cnc/arch.toml"]
-build = ["../../shared/cnc/common", "../../shared/cnc/arch", "image"]
+include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml"]
+build = ["../../shared/cnc/files", "image"]

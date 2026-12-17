@@ -1,0 +1,90 @@
+#!/bin/sh
+# host setup for busybox init (see /etc/inittab): `rc start` runs once at boot, `rc stop` at shutdown
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# /proc, /sys and /dev come mounted from the initramfs (usr/lib/infra/init)
+mount_filesystems() {
+	mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+	mount -t tmpfs -o nosuid,nodev tmpfs /tmp
+	mkdir -p /dev/pts /dev/shm
+	mount -t devpts -o gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts
+	mount -t tmpfs -o nosuid,nodev tmpfs /dev/shm
+	ln -sf /proc/self/fd /dev/fd
+	ln -sf fd/0 /dev/stdin
+	ln -sf fd/1 /dev/stdout
+	ln -sf fd/2 /dev/stderr
+	mount -t cgroup2 cgroup2 /sys/fs/cgroup
+	echo '+cpuset +cpu +io +memory +pids' > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+	# as systemd does, so later mounts and unmounts also reach namespaces made from it (rootless
+	# podman's would otherwise keep e.g. BOOT mounted while commit has it)
+	mount --make-rshared /
+}
+
+# no RTC on the pi: never start earlier than the last shutdown
+restore_clock() {
+	saved=$(cat /data/state/clock 2>/dev/null || echo 0)
+	if [ "$(date +%s)" -lt "$saved" ]; then
+		date -s "@$saved" >/dev/null
+	fi
+}
+
+# the modules of the devices present, mdev loads those of devices plugged in later (see /etc/mdev.conf)
+load_modules() {
+	echo /sbin/mdev > /proc/sys/kernel/hotplug
+	find /sys/devices -name modalias -exec cat {} + 2>/dev/null | sort -u | xargs modprobe -q -b -a 2>/dev/null
+	modprobe -q tun && chmod 0666 /dev/net/tun
+	modprobe -q ipv6
+}
+
+# after load_modules, since ipv6's sysctls only exist once it is loaded
+# alpine's defaults (/usr/lib), then host.toml's (/etc), like sysctl --system
+apply_sysctls() {
+	for f in /usr/lib/sysctl.d/*.conf /etc/sysctl.d/*.conf /etc/sysctl.conf; do
+		[ ! -f "$f" ] || sysctl -q -p "$f"
+	done
+}
+
+# rootless podman: a runtime dir and a delegated cgroup subtree (there is no systemd user session)
+setup_rootless() {
+	install -d -m 0700 -o infra -g infra /run/user/990
+	mkdir -p /sys/fs/cgroup/rootless/podman
+	sed 's/^/+/; s/ / +/g' /sys/fs/cgroup/rootless/cgroup.controllers > /sys/fs/cgroup/rootless/cgroup.subtree_control 2>/dev/null
+	chown -R infra:infra /sys/fs/cgroup/rootless
+}
+
+# only root may enter /data/state (host keys, secrets key) and /data/infra (cnc's keys)
+make_data_dirs() {
+	mkdir -p /data/state /data/infra /data/volumes /data/containers/rootless
+	chmod 0700 /data/state /data/infra
+	chown infra:infra /data/containers/rootless
+}
+
+start() {
+	mount_filesystems
+	restore_clock
+	hostname -F /etc/hostname
+	load_modules
+	apply_sysctls
+	ip link set lo up
+	/usr/lib/infra/net
+	setup_rootless
+	make_data_dirs
+	root=$(grep -o 'infra\.root=[^ ]*' /proc/cmdline | cut -d= -f2)
+	echo "infra: $(hostname) is up ($(cat /etc/alpine-release), root $root)"
+}
+
+stop() {
+	/usr/bin/infra local stop-all >/dev/null 2>&1
+	date +%s > /data/state/clock
+	killall5 -15
+	sleep 2
+	killall5 -9
+	sync
+	mount -o remount,ro /data
+	# a pi boots a staged root once by the firmware's tryboot flag (see boot reboot)
+	if [ -e /run/infra/tryboot ]; then
+		/usr/bin/infra local restart2 '0 tryboot'
+	fi
+}
+
+"$@"

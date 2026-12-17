@@ -9,7 +9,7 @@ rm -f /tmp/.X99-lock
 Xvfb "$DISPLAY" -nolisten unix >/dev/null 2>&1 &
 xvfb=$!
 pid=""
-# PID 1 gets no default signal handling: stop cleanly on podman/systemd stop
+# PID 1 gets no default signal handling: stop cleanly on podman stop
 trap 'kill $pid $xvfb 2>/dev/null; exit 0' TERM INT
 
 while :; do

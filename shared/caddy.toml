@@ -1,4 +1,18 @@
-# caddy with cloudflare DNS for certificates (the caddyfiles' {$BASE_DOMAIN} and {env.CF_API_TOKEN}):
-# what vps1's caddy and homelab's stremio-proxy include
-image = "ghcr.io/caddy-dns/cloudflare:v0.2.4@sha256:a875256c4a171d14cba5d8f727a9ad14ad42621997ce25565a9bc162d6cd8dfa"
-env = ["BASE_DOMAIN={{ shared.base_domain }}", "CF_API_TOKEN={{ shared.cloudflare_api_token }}"]
+# caddy with cloudflare DNS for certificates
+env = [
+    "BASE_DOMAIN={{ shared.base_domain }}",
+    "CF_API_TOKEN={{ shared.cloudflare_api_token }}",
+]
+containerfile = ['''
+ARG BUILDER
+ARG BASE
+FROM $BUILDER AS builder
+RUN xcaddy build --with github.com/caddy-dns/cloudflare
+
+FROM $BASE
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+''']
+
+[from]
+BUILDER = "docker.io/library/caddy:2.11.9-builder@sha256:8e55b867a920d1aa86d7889e73a4e06740443d6d8d7c85580f648af860c6169c"
+BASE = "docker.io/library/caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7"

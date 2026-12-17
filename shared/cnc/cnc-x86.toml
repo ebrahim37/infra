@@ -1,0 +1,68 @@
+from = { BASE = "docker.io/library/archlinux:base@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7" }
+systemd = "always"
+containerfile = ['''
+ARG BASE
+FROM $BASE
+
+RUN pacman -Syu --noconfirm --needed \
+		base-devel \
+		btop \
+		croc \
+		eza \
+		# for pi
+		fd \
+		git \
+		less \
+		ncdu \
+		neovim \
+		npm \
+		openssh \
+		plocate \
+		pnpm \
+		podman \
+		python \
+		# for pi
+		ripgrep \
+		tmux \
+		# for nvim mason
+		unzip \
+		vim \
+		waypipe \
+		xwayland-satellite \
+	&& pacman -Scc --noconfirm
+
+RUN groupadd -g 1000 ebrahim \
+	&& useradd -m -u 1000 -g 1000 -G wheel -s /bin/bash ebrahim \
+	&& setcap cap_setuid=ep /usr/bin/newuidmap \
+	&& setcap cap_setgid=ep /usr/bin/newgidmap \
+	&& printf '%s\n' '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-wheel-nopasswd
+
+RUN install -m 0444 /dev/null /etc/machine-id \
+	&& systemctl enable sshd.service \
+	# only adds unused classical host keys next to the secret one
+	&& systemctl mask sshdgenkeys.service
+
+COPY vimrc /etc/vimrc
+
+COPY --chown=ebrahim:ebrahim --chmod=0755 <<'EOF' /home/ebrahim/scripts/yay
+#!/bin/sh
+mkdir -p /var/tmp/yay-config
+XDG_CONFIG_HOME=/var/tmp/yay-config exec /usr/bin/yay "$@"
+EOF
+
+RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
+	&& chown -R ebrahim:ebrahim /tmp/yay-bin \
+	&& su - ebrahim -c 'cd /tmp/yay-bin && makepkg -i --noconfirm --cleanbuild --clean' \
+	&& rm -rf /tmp/yay-bin \
+	&& su - ebrahim -c '~/scripts/yay -Yc --noconfirm && ~/scripts/yay -Scc --noconfirm'
+
+# how cnc.toml installs the host's own packages, from the repos or the AUR
+COPY --chmod=0755 <<'EOF' /usr/local/bin/install-packages
+#!/bin/sh
+set -e
+su - ebrahim -c "~/scripts/yay -S --noconfirm --needed $*"
+su - ebrahim -c '~/scripts/yay -Yc --noconfirm && ~/scripts/yay -Scc --noconfirm'
+EOF
+
+ENTRYPOINT ["/sbin/init"]
+''']
