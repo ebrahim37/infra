@@ -10,7 +10,7 @@ packages = ["linux-lts", "linux-firmware-none", "systemd-boot", "qemu-guest-agen
 # the agent on its virtio port, found by name (no udev makes /dev/virtio-ports/), with only the
 # RPCs the panel needs: netcup cannot read files or run commands through it
 respawn = [
-    "/bin/sh -c 'exec qemu-ga -p /dev/$(basename $(dirname $(grep -lx org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name))) -a guest-sync,guest-sync-delimited,guest-ping,guest-info,guest-shutdown,guest-fsfreeze-status,guest-fsfreeze-freeze,guest-fsfreeze-thaw,guest-network-get-interfaces,guest-get-osinfo 2>&1 | logger -t qemu-ga'",
+	"/bin/sh -c 'exec qemu-ga -p /dev/$(basename $(dirname $(grep -lx org.qemu.guest_agent.0 /sys/class/virtio-ports/*/name))) -a guest-sync,guest-sync-delimited,guest-ping,guest-info,guest-shutdown,guest-fsfreeze-status,guest-fsfreeze-freeze,guest-fsfreeze-thaw,guest-network-get-interfaces,guest-get-osinfo 2>&1 | logger -t qemu-ga'",
 ]
 # IPv4 comes from DHCP, IPv6 is static (so router advertisements, which another VPS on the segment
 # could send, are ignored)

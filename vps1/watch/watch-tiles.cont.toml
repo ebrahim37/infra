@@ -5,4 +5,7 @@ publish = ["127.0.0.1:47914:8080"]
 tmpfs = ["/tmp"]
 entrypoint = "/bin/sh"
 cmd = ["/usr/local/bin/tiles-run"]
-volume = ["./tiles-run.sh:/usr/local/bin/tiles-run:ro", "watch-mapcache:/mapcache:ro"]
+volume = [
+	"./tiles-run.sh:/usr/local/bin/tiles-run:ro",
+	"watch-mapcache:/mapcache:ro",
+]

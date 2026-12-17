@@ -1,6 +1,9 @@
 # sends new mail to ntfy (vps1's `email` topic), with a link into roundcube, and marks it read
-include = "../keep-id.toml"
+userns = "keep-id:uid=1000,gid=1000"
 image = "docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"
 after = ["dovecot", "mbsync"]
 cmd = ["/usr/local/bin/mail-notifier"]
-volume = ["./mail-notifier.py:/usr/local/bin/mail-notifier:ro", "email-maildir:/mail:U"]
+volume = [
+	"./mail-notifier.py:/usr/local/bin/mail-notifier:ro",
+	"email-maildir:/mail:U",
+]

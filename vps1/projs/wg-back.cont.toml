@@ -2,4 +2,7 @@ include = "bun.toml"
 publish = ["127.0.0.1:15647:15647"]
 interactive = true
 tty = true
-volume = ["/data/volumes/cnc-data/projs/wg/back:/src:ro", "projs-wg-node:/app/node_modules"]
+volume = [
+	"/data/volumes/cnc-data/projs/wg/back:/src:ro",
+	"projs-wg-node:/app/node_modules",
+]

@@ -1,5 +1,4 @@
-# a subnet router for the home LAN
 include = "../../shared/tailscale-client.toml"
 env = [
-    "TS_ROUTES=192.168.1.0/24",
+	"TS_ROUTES=192.168.1.0/24",
 ]

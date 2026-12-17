@@ -1,4 +1,0 @@
-# what homelab's containers that write shared files include (the email maildir, the music library):
-# rootless, running as uid 1000 in the container, which is the rootless user (990) on the host, so
-# their volumes and secrets are theirs
-userns = "keep-id:uid=1000,gid=1000"

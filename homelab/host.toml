@@ -1,6 +1,7 @@
 # HP prodesk 600 G3 (i5-7600K, UEFI)
-# its TPM unlocks the data volume (infra.key=tpm, see the README): it unlocks by itself, new roots
-# too, and needs `unlock` only after a firmware update
+# its TPM unlocks the data volume (infra.key=tpm, see the README): it unlocks by itself, and new
+# roots too (their PCRs are predicted when staged), so it needs `unlock` only after a firmware
+# update or when infra does not understand the event log
 include = "../shared/hosts.toml"
 address = ["100.64.0.2:7350", "192.168.1.2:7350"]  # tailnet, LAN
 arch = "x86_64"

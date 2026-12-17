@@ -4,7 +4,7 @@
 build = ["image"]
 from = { BASE = "docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf" }
 secret = [
-    "homelab.email_gmail_main_password:/run/secrets/gmail_main",
-    "homelab.email_gmail_qa_password:/run/secrets/gmail_qa",
-    "homelab.email_icloud_password:/run/secrets/icloud",
+	"homelab.email_gmail_main_password:/run/secrets/gmail_main",
+	"homelab.email_gmail_qa_password:/run/secrets/gmail_qa",
+	"homelab.email_icloud_password:/run/secrets/icloud",
 ]

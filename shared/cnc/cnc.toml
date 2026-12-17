@@ -4,34 +4,34 @@ network = "host"
 privileged = true
 cgroupns = "private"
 pre = [["sh", "-c", """
-    chown 1000:1000 /data/volumes/cnc-data
-    cd /data/containers && install -d -m 0700 cnc cnc/podman-rootful cnc/docker-rootful cnc/containerd-rootful
-    install -d -m 0700 -o 1000 -g 1000 cnc/podman-rootless cnc/docker-rootless
-    install -d -m 1777 cnc/var-tmp
+	chown 1000:1000 /data/volumes/cnc-data
+	cd /data/containers && install -d -m 0700 cnc cnc/podman-rootful cnc/docker-rootful cnc/containerd-rootful
+	install -d -m 0700 -o 1000 -g 1000 cnc/podman-rootless cnc/docker-rootless
+	install -d -m 1777 cnc/var-tmp
 """]]
 # podman/docker/containerd mounts to support nested containers
 volume = [
-    "cnc-data:/data:rshared",
-    "/data/infra/config:/home/ebrahim/.config/infra",
-    "/usr/lib/infra/bin:/opt/infra:ro",
-    "/data/containers/cnc/var-tmp:/var/tmp",
-    "/data/containers/cnc/podman-rootful:/var/lib/containers",
-    "/data/containers/cnc/podman-rootless:/home/ebrahim/.local/share/containers",
-    "/data/containers/cnc/docker-rootful:/var/lib/docker",
-    "/data/containers/cnc/docker-rootless:/home/ebrahim/.local/share/docker",
-    "/data/containers/cnc/containerd-rootful:/var/lib/containerd",
+	"cnc-data:/data:rshared",
+	"/data/infra/config:/home/ebrahim/.config/infra",
+	"/usr/lib/infra/bin:/opt/infra:ro",
+	"/data/containers/cnc/var-tmp:/var/tmp",
+	"/data/containers/cnc/podman-rootful:/var/lib/containers",
+	"/data/containers/cnc/podman-rootless:/home/ebrahim/.local/share/containers",
+	"/data/containers/cnc/docker-rootful:/var/lib/docker",
+	"/data/containers/cnc/docker-rootless:/home/ebrahim/.local/share/docker",
+	"/data/containers/cnc/containerd-rootful:/var/lib/containerd",
 ]
 # secrets are mounted into /etc instead of /run because openrc-init mounts a fresh /run over podman's mounts
 secret = [
-    "shared.github_token:/etc/secrets/github_token",
-    "shared.croc_secret:/etc/secrets/croc_secret",
-    "shared.croc_password:/etc/secrets/croc_password",
-    "shared.ssh_authorized_key:/home/ebrahim/.ssh/authorized_keys",
-    "host.ssh_host_key:/etc/ssh/ssh_host_mldsa44-ed25519_key",
+	"shared.github_token:/etc/secrets/github_token",
+	"shared.croc_secret:/etc/secrets/croc_secret",
+	"shared.croc_password:/etc/secrets/croc_password",
+	"shared.ssh_authorized_key:/home/ebrahim/.ssh/authorized_keys",
+	"host.ssh_host_key:/etc/ssh/ssh_host_mldsa44-ed25519_key",
 ]
 file-owner = 1000
 env = [
-    "TZ=America/Toronto",
+	"TZ=America/Toronto",
 ]
 # appended to the cnc-x86/arm.toml containerfile
 containerfile = ['''

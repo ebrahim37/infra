@@ -4,7 +4,10 @@ include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml"]
 build = ["../../shared/cnc/files", "image"]
 packages = ["exfatprogs", "smartmontools", "ffmpeg", "python-mutagen", "rsync", "yt-dlp", "rsgain"]
 pre = [
-    # in case this starts before navidrome/mornye
-    ["install", "-d", "-o", "990", "-g", "990", "/data/volumes/navidrome-music", "/data/volumes/mornye-downloads"],
+	# in case this starts before navidrome/mornye
+	["install", "-d", "-o", "990", "-g", "990", "/data/volumes/navidrome-music", "/data/volumes/mornye-downloads"],
 ]
-volume = ["navidrome-music:/volumes/navidrome-music", "mornye-downloads:/volumes/mornye-downloads"]
+volume = [
+	"navidrome-music:/volumes/navidrome-music",
+	"mornye-downloads:/volumes/mornye-downloads",
+]

@@ -1,19 +1,20 @@
-# password manager (vaultwarden.{{ shared.base_domain }}), mail through the shared SMTP (resend)
 image = "docker.io/vaultwarden/server:alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191"
 publish = ["127.0.0.1:62297:80"]
 env = [
-    "DOMAIN=https://vaultwarden.{{ shared.base_domain }}",
-    "ADMIN_TOKEN={{ vps1.vaultwarden_admin_token }}",
-    "SMTP_HOST={{ shared.smtp_host }}",
-    "SMTP_PORT=465",
-    "SMTP_SECURITY=force_tls",
-    "SMTP_FROM={{ vps1.vaultwarden_smtp_from }}",
-    "SMTP_USERNAME={{ shared.smtp_username }}",
-    "SMTP_PASSWORD={{ shared.smtp_password }}",
-    "SIGNUPS_ALLOWED=false",
-    "PUSH_ENABLED=true",
-    "PUSH_INSTALLATION_ID={{ vps1.vaultwarden_push_installation_id }}",
-    "PUSH_INSTALLATION_KEY={{ vps1.vaultwarden_push_installation_key }}",
-    "SHOW_PASSWORD_HINT=false",
+	"DOMAIN=https://vaultwarden.{{ shared.base_domain }}",
+	"ADMIN_TOKEN={{ vps1.vaultwarden_admin_token }}",
+	"SMTP_HOST={{ shared.smtp_host }}",
+	"SMTP_PORT=465",
+	"SMTP_SECURITY=force_tls",
+	"SMTP_FROM={{ vps1.vaultwarden_smtp_from }}",
+	"SMTP_USERNAME={{ shared.smtp_username }}",
+	"SMTP_PASSWORD={{ shared.smtp_password }}",
+	"SIGNUPS_ALLOWED=false",
+	"PUSH_ENABLED=true",
+	"PUSH_INSTALLATION_ID={{ vps1.vaultwarden_push_installation_id }}",
+	"PUSH_INSTALLATION_KEY={{ vps1.vaultwarden_push_installation_key }}",
+	"SHOW_PASSWORD_HINT=false",
 ]
-volume = ["vaultwarden-data:/data"]
+volume = [
+	"vaultwarden-data:/data",
+]

@@ -1,7 +1,7 @@
 # caddy with cloudflare DNS for certificates
 env = [
-    "BASE_DOMAIN={{ shared.base_domain }}",
-    "CF_API_TOKEN={{ shared.cloudflare_api_token }}",
+	"BASE_DOMAIN={{ shared.base_domain }}",
+	"CF_API_TOKEN={{ shared.cloudflare_api_token }}",
 ]
 containerfile = ['''
 ARG BUILDER

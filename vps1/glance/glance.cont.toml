@@ -1,7 +1,9 @@
-# dashboard (glance.{{ shared.base_domain }}, behind tinyauth)
 image = "docker.io/glanceapp/glance:latest@sha256:4d7445bc7971836858ffddee5d7501f1efbabb6e694a45b1dde1a789bb1943bb"
 publish = ["127.0.0.1:50734:8080"]
 env = [
-    "MY_SECRET_TOKEN={{ vps1.glance_secret_token }}",
+	"MY_SECRET_TOKEN={{ vps1.glance_secret_token }}",
 ]
-volume = ["./config:/app/config", "./assets:/app/assets"]
+volume = [
+	"./config:/app/config",
+	"./assets:/app/assets",
+]

@@ -1,8 +1,7 @@
-# vps1 runs the tailnet's control server: tailscale gets its address only once headscale is up
 include = "../../shared/tailscale-client.toml"
+# vps1 runs the tailnet's control server so tailscale gets its address only once headscale is up
 after = ["headscale"]
-# a fixed wireguard port (tailscaled picks a random one by default), a random one once clashed with
-# blocky's
+# a fixed wireguard port because a random one once clashed with blocky's
 env = [
-    "TS_TAILSCALED_EXTRA_ARGS=--port=41641",
+	"TS_TAILSCALED_EXTRA_ARGS=--port=41641",
 ]

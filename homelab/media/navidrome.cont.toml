@@ -1,9 +1,14 @@
-# navidrome (LAN :4533)
 # the cnc's ydl and import-mornye add to navidrome-music/library
-include = "../keep-id.toml"
+# uid 1000 in the container is the host's rootless user (990), which owns what the cnc's scripts
+# add to the library
+userns = "keep-id:uid=1000,gid=1000"
 image = "docker.io/deluan/navidrome:latest@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4"
 publish = ["4533:4533"]
 env = [
-    "ND_LOGLEVEL=info",
+	"ND_LOGLEVEL=info",
 ]
-volume = ["navidrome-music:/music:ro", "navidrome-music2:/music2:ro", "navidrome-data:/data"]
+volume = [
+	"navidrome-music:/music:ro",
+	"navidrome-music2:/music2:ro",
+	"navidrome-data:/data",
+]

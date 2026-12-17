@@ -5,5 +5,5 @@ after = ["rybbit-backend"]
 publish = ["127.0.0.1:52363:3002"]
 env-file = ["./env/client.env"]
 env = [
-    "NODE_ENV=production",
+	"NODE_ENV=production",
 ]

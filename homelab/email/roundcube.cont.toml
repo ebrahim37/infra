@@ -4,15 +4,15 @@ image = "docker.io/roundcube/roundcubemail:latest@sha256:78658af19b96e0e82071f83
 after = ["dovecot", "postfix"]
 publish = ["63146:80"]
 env = [
-    "ROUNDCUBEMAIL_DB_TYPE=sqlite",
-    "ROUNDCUBEMAIL_DEFAULT_HOST=host.containers.internal",
-    "ROUNDCUBEMAIL_DEFAULT_PORT=31143",
-    "ROUNDCUBEMAIL_SMTP_SERVER=host.containers.internal",
-    "ROUNDCUBEMAIL_SMTP_PORT=10025",
-    "ROUNDCUBEMAIL_PLUGINS=archive,zipdownload,autologin",
+	"ROUNDCUBEMAIL_DB_TYPE=sqlite",
+	"ROUNDCUBEMAIL_DEFAULT_HOST=host.containers.internal",
+	"ROUNDCUBEMAIL_DEFAULT_PORT=31143",
+	"ROUNDCUBEMAIL_SMTP_SERVER=host.containers.internal",
+	"ROUNDCUBEMAIL_SMTP_PORT=10025",
+	"ROUNDCUBEMAIL_PLUGINS=archive,zipdownload,autologin",
 ]
 volume = [
-    "./roundcube-config.php:/var/roundcube/config/email.php:ro",
-    "./autologin:/entrypoint-tasks/post-setup",
-    "roundcube-db:/var/roundcube/db:U",
+	"./roundcube-config.php:/var/roundcube/config/email.php:ro",
+	"./autologin:/entrypoint-tasks/post-setup",
+	"roundcube-db:/var/roundcube/db:U",
 ]

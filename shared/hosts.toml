@@ -1,25 +1,25 @@
 # every host's alpine packages, host.toml adds host-specific ones (kernel, firmware)
 packages = [
-    "alpine-baselayout",
-    "alpine-keys",
-    "alpine-release",
-    "apk-tools",
-    "busybox",
-    # NTS-authenticated time, busybox ntpd has only unauthenticated NTP
-    "chrony-nts",
-    "ca-certificates",
-    "podman",
-    # crun is needed for cnc's run.oci.delegate-cgroup annotation
-    "crun",
-    "cryptsetup",
-    "e2fsprogs",
-    "mkinitfs",
-    "tar",
-    "sfdisk",
-    # DHCPv4, SLAAC, DHCPv6 (see os/rootfs/usr/lib/infra/net)
-    "dhcpcd",
-    # lets tailscale-client batch forwarded UDP (for exit nodes and subnet routers)
-    "ethtool",
+	"alpine-baselayout",
+	"alpine-keys",
+	"alpine-release",
+	"apk-tools",
+	"busybox",
+	# NTS-authenticated time, busybox ntpd has only unauthenticated NTP
+	"chrony-nts",
+	"ca-certificates",
+	"podman",
+	# crun is needed for cnc's run.oci.delegate-cgroup annotation
+	"crun",
+	"cryptsetup",
+	"e2fsprogs",
+	"mkinitfs",
+	"tar",
+	"sfdisk",
+	# DHCPv4, SLAAC, DHCPv6 (see os/rootfs/usr/lib/infra/net)
+	"dhcpcd",
+	# lets tailscale-client batch forwarded UDP (for exit nodes and subnet routers)
+	"ethtool",
 ]
 # its tag is the alpine release hosts run, and `infra <host> install` builds disk images in it
 # (see os/mkimage)

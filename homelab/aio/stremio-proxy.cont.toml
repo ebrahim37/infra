@@ -1,5 +1,7 @@
-# HTTPS for *.aio.{{ shared.base_domain }} (LAN :443), certificates from cloudflare DNS
 include = "../../shared/caddy.toml"
 after = ["stremio-server", "aiostreams"]
 publish = ["443:443"]
-volume = ["./Caddyfile:/etc/caddy/Caddyfile:ro", "stremio-proxy-data:/data"]
+volume = [
+	"./Caddyfile:/etc/caddy/Caddyfile:ro",
+	"stremio-proxy-data:/data",
+]
