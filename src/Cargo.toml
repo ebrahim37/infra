@@ -24,7 +24,6 @@ rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [profile.release]
-opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = true
