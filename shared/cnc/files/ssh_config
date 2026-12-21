@@ -7,7 +7,6 @@ Host vps1
 	HostName vps1.ebra.dev
 
 Host homelab
-	Port 222
 	HostName 100.64.0.2
 
 Host offsite
