@@ -24,6 +24,8 @@ packages = [
 # its tag is the alpine release hosts run, and `infra <host> install` builds disk images in it
 # (see os/mkimage)
 image = "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+# the same nameservers wherever a host is plugged in
+dns = ["1.1.1.1", "1.0.0.1"]
 
 # `infra local watch` alerts when a container has been down or unhealthy for 10 minutes, and again
 # when it is back: to ntfy on vps1, and by email when that fails (vps1 or the tailnet is down)

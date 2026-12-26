@@ -49,5 +49,6 @@ for dev in $(ls /sys/class/net | grep '^e'); do
 	else
 		family=
 	fi
-	dhcpcd -f /usr/lib/infra/dhcpcd.conf -b -q $family $keep_resolv_conf -h "$HOST" "$dev"
+	# waits (up to 30s) for an address and its resolv.conf, which containers copy when they start
+	dhcpcd -f /usr/lib/infra/dhcpcd.conf -w -q $family $keep_resolv_conf -h "$HOST" "$dev"
 done

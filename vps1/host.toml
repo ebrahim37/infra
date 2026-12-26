@@ -15,7 +15,6 @@ respawn = [
 # IPv4 comes from DHCP, IPv6 is static (so router advertisements, which another VPS on the segment
 # could send, are ignored)
 ip = ["2a0a:4cc0:2000:9c0b::1/64 fe80::1"]
-dns = ["1.1.1.1", "1.0.0.1"]
 [sysctl]
 # rootless containers publish DNS (53) and HTTP(S) (80, 443)
 "net.ipv4.ip_unprivileged_port_start" = 53
