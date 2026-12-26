@@ -1,0 +1,13 @@
+image = "ghcr.io/ebrahim37/mailrr:latest@sha256:fffb3c163a3860402e1260c7f64532b9127ede6d8f7e2efc18e2018d4f79da01"
+after = ["tailscale-client"]
+publish = ["100.64.0.2:5150:5150"]
+env = [
+	"MAILRR_BASE_URL=http://100.64.0.2:5150",
+	# downloads every message body during sync, so all mail is searchable
+	"MAILRR_BODY_DAYS=0",
+	"MAILRR_NTFY_URL=http://100.64.0.1:2586",  # vps1's tailnet address
+	"MAILRR_NTFY_TOPIC=email",
+]
+volume = [
+	"mailrr-data:/data",
+]

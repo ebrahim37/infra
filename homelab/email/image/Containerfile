@@ -1,7 +1,0 @@
-# the tools of the email containers (mbsync and postfix), whose scripts and configs are mounted
-# from the repo
-# the base image is pinned in email-tools.toml (`from`)
-ARG BASE
-FROM $BASE
-RUN apk add --no-cache ca-certificates cyrus-sasl-login goimapnotify isync postfix \
-	&& cp -a /var/spool/postfix /var/spool/postfix.default
