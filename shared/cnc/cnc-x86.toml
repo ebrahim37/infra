@@ -40,7 +40,11 @@ RUN groupadd -g 1000 ebrahim \
 RUN install -m 0444 /dev/null /etc/machine-id \
 	&& systemctl enable sshd.service \
 	# only adds unused classical host keys next to the secret one
-	&& systemctl mask sshdgenkeys.service
+	&& systemctl mask sshdgenkeys.service \
+	# privileged on the host network, udev would apply its naming to the host's interfaces (renaming
+	# the host's eth0 to eno1 while dhcpcd runs on it, which took the host offline)
+	&& systemctl mask systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
+		systemd-udev-trigger.service systemd-udev-settle.service
 
 COPY vimrc /etc/vimrc
 
