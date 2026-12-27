@@ -1,4 +1,6 @@
 image = "docker.io/stremio/server:latest@sha256:23890ff94d00e1bee333e00518455419be38fd5c7bd3c653cd8b9b4cb146562d"
+# *.aio is tailnet-only (vps1's blocky), public DNS sends it to vps1
+add-host = ["aiostreams.aio.{{ shared.base_domain }}:host-gateway"]
 publish = ["11470:11470"]
 device = ["/dev/dri"]
 # gives the rootless user's group the render nodes (root-only otherwise)
