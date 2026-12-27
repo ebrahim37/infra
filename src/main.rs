@@ -62,7 +62,7 @@ pub mod ui {
         println!("{} {} {}", cyan("━━"), bold(&cyan(title)), cyan(&line));
     }
     pub fn step(icon: &str, name: &str, msg: &str) {
-        println!("  {icon} {:<22} {msg}", bold(name));
+        println!("  {icon} {} {msg}", bold(&format!("{name:<22}")));
     }
 }
 
@@ -112,7 +112,7 @@ fn usage(hosts: &[String]) -> ! {
     println!("{} {}", ui::bold("hosts:"), hosts.join(", "));
     println!("{}", ui::bold("commands:"));
     for (c, h) in COMMANDS {
-        println!("  {:<12} {}", ui::cyan(c), ui::dim(h));
+        println!("  {} {}", ui::cyan(&format!("{c:<12}")), ui::dim(h));
     }
     std::process::exit(2)
 }
@@ -157,7 +157,7 @@ fn main() {
             let targets: Vec<&str> = if host == "all" { hosts.iter().map(String::as_str).collect() } else { vec![host] };
             let mut worst = 0;
             for t in &targets {
-                if targets.len() > 1 {
+                if targets.len() > 1 && cmd != "status" {
                     ui::header(t);
                 }
                 let code = client::run(repo.as_ref(), t, cmd, &args[2..]).unwrap_or_else(|e| die(&e.to_string()));

@@ -514,7 +514,7 @@ fn status() -> Result<()> {
     unsafe { libc::statvfs(c"/data".as_ptr(), &mut vfs) };
     let gib = |blocks: u64| (blocks * vfs.f_frsize) as f64 / (1u64 << 30) as f64;
     ui::header(&hostname());
-    let row = |k: &str, v: String| println!("  {:<10} {v}", ui::dim(k));
+    let row = |k: &str, v: String| println!("  {} {v}", ui::dim(&format!("{k:<10}")));
     row("os", format!("Alpine {} · kernel {} · root {}", read("/etc/alpine-release").trim(), output(Command::new("uname").arg("-r"))?, cmdline("infra.root").unwrap_or("?".into())));
     row("uptime", format!("{}d {}h {}m · load {}", up / 86400, up / 3600 % 24, up / 60 % 60, read("/proc/loadavg").split_whitespace().take(3).collect::<Vec<_>>().join(" ")));
     row("memory", format!("{} MiB used of {} MiB", (total - avail) / 1024, total / 1024));
@@ -534,18 +534,19 @@ fn status() -> Result<()> {
     println!();
     for c in &m {
         let e = have.get(&(c.name.clone(), c.rootless));
-        let (dot, state, detail) = match e {
-            Some(e) if e.status.contains("unhealthy") => (ui::yellow("●"), ui::yellow("unhealthy"), e.status.clone()),
-            Some(e) if e.state == "running" => (ui::green("●"), ui::green("running"), e.status.clone()),
-            Some(e) => (ui::red("●"), ui::red(&e.state), e.status.clone()),
-            None => (ui::red("○"), ui::red("missing"), String::new()),
+        let (paint, state, detail): (fn(&str) -> String, &str, &str) = match e {
+            Some(e) if e.status.contains("unhealthy") => (ui::yellow, "unhealthy", &e.status),
+            Some(e) if e.state == "running" => (ui::green, "running", &e.status),
+            Some(e) => (ui::red, &e.state, &e.status),
+            None => (ui::red, "missing", ""),
         };
+        let dot = paint(if e.is_some() { "●" } else { "○" });
         let mode = if c.rootless { "rootless" } else { "root" };
         let image = e.map_or(&c.image, |e| &e.image);
-        println!("  {dot} {:<22} {:<20} {:<26} {} {}", ui::bold(&c.name), state, ui::dim(&detail), ui::dim(mode), ui::dim(&image));
+        println!("  {dot} {} {} {} {} {}", ui::bold(&format!("{:<22}", c.name)), paint(&format!("{state:<20}")), ui::dim(&format!("{detail:<26}")), ui::dim(mode), ui::dim(image));
     }
     for (name, _) in have.keys().filter(|(n, r)| !m.iter().any(|c| &c.name == n && c.rootless == *r)) {
-        println!("  {} {:<22} {}", ui::yellow("●"), ui::bold(name), ui::yellow("not in applied config"));
+        println!("  {} {} {}", ui::yellow("●"), ui::bold(&format!("{name:<22}")), ui::yellow("not in applied config"));
     }
     Ok(())
 }
