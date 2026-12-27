@@ -3,7 +3,7 @@ after = ["headscale", "caddy"]
 network = "pasta:--map-host-loopback,169.254.1.3"
 add-host = ["headscale.{{ shared.base_domain }}:host-gateway", "auth.{{ shared.base_domain }}:host-gateway"]
 publish = ["127.0.0.1:56977:3000"]
-tz = "America/Toronto"
+env = ["TZ=America/Toronto"]
 volume = [
 	"./headplane.yaml:/etc/headplane/config.yaml:ro",
 	"headplane-data:/var/lib/headplane",

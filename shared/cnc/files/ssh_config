@@ -3,7 +3,6 @@ Host vps1 homelab offsite pc pc-qemu mba-utm
 	ForwardAgent yes
 
 Host vps1
-	Port 222
 	HostName vps1.ebra.dev
 
 Host homelab
