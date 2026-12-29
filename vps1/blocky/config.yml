@@ -1,5 +1,5 @@
 ports:
-  dns: 53
+  dns: 100.64.0.1:53 # vps1's tailnet address (host networking)
 
 upstreams:
   groups:

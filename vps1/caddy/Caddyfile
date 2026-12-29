@@ -84,14 +84,8 @@ http://headscale.{$BASE_DOMAIN} {
 	@watch host watch.{$BASE_DOMAIN}
 	reverse_proxy @watch 169.254.1.3:47913
 
-	@ntfy-watch {
-		host ntfy-watch.{$BASE_DOMAIN}
-		header auth {env.NTFY_WATCH_AUTH_TOKEN}
-	}
-	reverse_proxy @ntfy-watch 100.64.0.1:2586 { # vps1
-		header_up -auth
-		flush_interval -1 # stream each message as ntfy writes it
-	}
+	@ntfy host ntfy.{$BASE_DOMAIN}
+	reverse_proxy @ntfy 169.254.1.3:2586
 
 	@navidrome-watch {
 		host navidrome-watch.{$BASE_DOMAIN}

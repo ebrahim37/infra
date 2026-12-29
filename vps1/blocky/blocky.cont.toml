@@ -1,7 +1,10 @@
 # the tailnet's DNS server (ad blocking), on the tailnet address only
 image = "docker.io/spx01/blocky:latest@sha256:04a5467be7b950b04e0070a50bf6d5e8b701f60ca58dc5753f514390dc884092"
 after = ["tailscale-client"]
-publish = ["100.64.0.1:53:53", "100.64.0.1:53:53/udp"]  # vps1's tailnet address
+# pasta before 2026_12_23 can segfault on a UDP socket error, which leaves blocky running but
+# unreachable; once alpine has passt >= 2026.12.23 (and vps1 a root with it), go back to
+# publish = ["100.64.0.1:53:53", "100.64.0.1:53:53/udp"] and `dns: 53` in config.yml
+network = "host"
 volume = [
 	"./additional_allow.txt:/app/additional_allow.txt:ro",
 	"./additional_deny.txt:/app/additional_deny.txt:ro",

@@ -66,6 +66,9 @@ pub struct Container {
 #[serde(deny_unknown_fields)]
 pub struct Notify {
     pub ntfy: Option<String>,
+    /// access token, for a server with access control
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntfy_token: Option<String>,
     pub email: Option<Email>,
 }
 

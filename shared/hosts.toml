@@ -28,12 +28,13 @@ image = "docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e3115
 dns = ["1.1.1.1", "1.0.0.1"]
 
 # `infra local watch` alerts when a container has been down or unhealthy for 10 minutes, and again
-# when it is back: to ntfy on vps1, and by email when that fails (vps1 or the tailnet is down)
+# when it is back: to ntfy on vps1, and by email when that fails (vps1 is down)
 # either may be left out, email is smtps://host[:port] (465 by default), from may be
 # "Name <address>", and the SMTP settings live in secrets.toml [shared]
 # `infra <host> notify [text]` sends a test each way
 [notify]
-ntfy = "http://100.64.0.1:2586/monitor"  # vps1's tailnet address
+ntfy = "https://ntfy.{{ shared.base_domain }}/monitor"
+ntfy_token = "{{ shared.ntfy_token }}"
 
 [notify.email]
 smtp = "smtps://{{ shared.smtp_host }}"

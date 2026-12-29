@@ -5,7 +5,11 @@ set -eu
 d=${PI_CODING_AGENT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/pi}
 export PI_CODING_AGENT_DIR=$d
 export CLAUDE_CONFIG_DIR=$d/claude
-export NTFY_URL="${NTFY_URL:-http://100.64.0.1:2586/omp}"
+export NTFY_URL="${NTFY_URL:-https://ntfy.ebra.dev/omp}"
+# the cnc's, or nixos' (sops)
+for f in /etc/secrets/ntfy_token /run/secrets/ntfy_token; do
+	[ -n "${NTFY_TOKEN:-}" ] || [ ! -r "$f" ] || export NTFY_TOKEN="$(cat "$f")"
+done
 
 mkdir -p "$d"
 for f in settings.json web-search.json extensions; do

@@ -5,7 +5,8 @@ env = [
 	"MAILRR_BASE_URL=http://100.64.0.2:5150",
 	# downloads every message body during sync, so all mail is searchable
 	"MAILRR_BODY_DAYS=0",
-	"MAILRR_NTFY_URL=http://100.64.0.1:2586",  # vps1's tailnet address
+	"MAILRR_NTFY_URL=https://ntfy.{{ shared.base_domain }}",
+	"MAILRR_NTFY_TOKEN={{ shared.ntfy_token }}",
 	"MAILRR_NTFY_TOPIC=email",
 ]
 volume = [

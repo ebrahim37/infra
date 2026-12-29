@@ -1,4 +1,14 @@
-base-url: "http://100.64.0.1:2586"  # vps1's tailnet address
+base-url: "https://ntfy.{{ shared.base_domain }}"
+behind-proxy: true
 cache-file: "/var/cache/ntfy/cache.db"
 attachment-cache-dir: "/var/cache/ntfy/attachments"
 upstream-base-url: "https://ntfy.sh"
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+auth-users:
+  - "ebrahim:{{ vps1.ntfy_password_hash }}:admin"
+auth-tokens:
+  - "ebrahim:{{ shared.ntfy_token }}"
+enable-signup: false
+enable-login: true
+require-login: true

@@ -256,7 +256,7 @@ runs none by itself without systemd), starts containers that stopped by themselv
 stopped with `stop`; at most once a minute, so a crash loop is slowed down) and, when one has
 been down or unhealthy for 10 minutes, sends an alert, and another when it is back. Where to is
 host.toml's `[notify]` table (`shared/hosts.toml`, rendered by the host with secrets.toml
-values at every apply and boot): `ntfy = "http(s)://host/topic"`,
+values at every apply and boot): `ntfy = "http(s)://host/topic"` (with `ntfy_token = "tk_..."` if the server wants one),
 and/or email over SMTP with TLS (`[notify.email]`: `smtp = "smtps://host"`, `user`, `password`, `from`,
 `to`; `from` may be `Name <address>`), used when ntfy fails or is not set. infra sends them itself (no container, no curl);
 `infra <host> notify [text]` sends a test each way.

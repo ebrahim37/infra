@@ -3,8 +3,11 @@ use crate::spec::{Email, Notify};
 use crate::{http, Result};
 use std::io::{BufRead, BufReader, Write};
 
-pub fn ntfy(url: &str, title: &str, message: &str) -> Result<()> {
-    match http::request("POST", url, &[("Title", title)], message)?.0 {
+pub fn ntfy(url: &str, token: Option<&str>, title: &str, message: &str) -> Result<()> {
+    let auth = token.map(|t| format!("Bearer {t}"));
+    let mut headers = vec![("Title", title)];
+    headers.extend(auth.as_deref().map(|a| ("Authorization", a)));
+    match http::request("POST", url, &headers, message)?.0 {
         200 => Ok(()),
         s => Err(format!("{url}: HTTP {s}").into()),
     }
@@ -55,7 +58,7 @@ pub fn send(n: &Notify, title: &str, message: &str, every: bool) -> Vec<(&'stati
     let message = if message.is_empty() { title } else { message };
     let mut sent = vec![];
     if let Some(url) = &n.ntfy {
-        sent.push(("ntfy", ntfy(url, title, message)));
+        sent.push(("ntfy", ntfy(url, n.ntfy_token.as_deref(), title, message)));
     }
     if let Some(e) = n.email.as_ref().filter(|_| every || !sent.iter().any(|s| s.1.is_ok())) {
         sent.push(("email", email(e, title, message)));

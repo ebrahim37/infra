@@ -26,6 +26,7 @@ secret = [
 	"shared.github_token:/etc/secrets/github_token",
 	"shared.croc_secret:/etc/secrets/croc_secret",
 	"shared.croc_password:/etc/secrets/croc_password",
+	"shared.ntfy_token:/etc/secrets/ntfy_token",
 	"shared.ssh_authorized_key:/home/ebrahim/.ssh/authorized_keys",
 	"host.ssh_host_key:/etc/ssh/ssh_host_mldsa44-ed25519_key",
 ]
