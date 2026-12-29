@@ -1,6 +1,6 @@
 # rybbit's event store
 include = "health.toml"
-image = "docker.io/clickhouse/clickhouse-server:26.3.17.4@sha256:85c434814ac8905e5648027ce926f74ab067edd6aadbccb6c0c165cd3571ea49"
+image = "docker.io/clickhouse/clickhouse-server:26.3.62.3@sha256:de3e47c64078aa196dae2349e048fc98ba81947f651f5c20e06e46baea8ae40a"
 publish = ["127.0.0.1:54679:8123"]
 env-file = ["./env/clickhouse.env"]
 # lets the backend provision the least-privilege `rybbit_query` user (custom SQL queries,
