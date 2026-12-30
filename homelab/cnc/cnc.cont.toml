@@ -1,6 +1,6 @@
 # with what format-usb, `run-host smartctl` and homelab's scripts (ydl, import-mornye) need, and
 # the two volumes those scripts use
-include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml"]
+include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml", "../../shared/cnc/cnc-pi.toml"]
 build = ["../../shared/cnc/files", "image"]
 packages = ["exfatprogs", "smartmontools", "ffmpeg", "python-mutagen", "rsync", "yt-dlp", "rsgain"]
 pre = [

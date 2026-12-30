@@ -26,7 +26,6 @@ secret = [
 	"shared.github_token:/etc/secrets/github_token",
 	"shared.croc_secret:/etc/secrets/croc_secret",
 	"shared.croc_password:/etc/secrets/croc_password",
-	"shared.ntfy_token:/etc/secrets/ntfy_token",
 	"shared.ssh_authorized_key:/home/ebrahim/.ssh/authorized_keys",
 	"host.ssh_host_key:/etc/ssh/ssh_host_mldsa44-ed25519_key",
 ]
@@ -51,7 +50,7 @@ COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
 # the common/ scripts are also used in my nixos setup
 COPY --chown=ebrahim:ebrahim scripts/common/ scripts/cnc/ /home/ebrahim/scripts/
 
-RUN su - ebrahim -c 'bash -lc "pnpm add --global @earendil-works/pi-coding-agent http-server"'
+RUN su - ebrahim -c 'bash -lc "pnpm add --global http-server"'
 
 # pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
 RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'

@@ -1,6 +1,6 @@
 // the active provider's remaining 5-hour and 7-day quota in pi's footer, from what pi already
-// receives: codex's rate-limit events and headers, the claude-bridge's rate-limit headers and the
-// antigravity provider's quota event api (no extra requests, credentials or inference)
+// receives: codex's rate-limit events and headers and the antigravity provider's quota event api (no
+// extra requests, credentials or inference)
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Remaining = { h5?: number; d7?: number };
@@ -46,16 +46,6 @@ export default function (pi: ExtensionAPI) {
 				used_percent: header(`x-codex-${w}-used-percent`),
 				window_minutes: header(`x-codex-${w}-window-minutes`),
 			})));
-		}
-		// the bridge rebuilds anthropic's headers from claude code's rate_limit_event (utilization 0 to 1)
-		if (ctx.model?.provider === "claude-bridge") {
-			const quota = { ...remaining.get("claude-bridge") };
-			const h5 = header("anthropic-ratelimit-unified-5h-utilization");
-			const d7 = header("anthropic-ratelimit-unified-7d-utilization");
-			if (h5 !== undefined && !Number.isNaN(h5)) quota.h5 = percent(100 - h5 * 100);
-			if (d7 !== undefined && !Number.isNaN(d7)) quota.d7 = percent(100 - d7 * 100);
-			remaining.set("claude-bridge", quota);
-			render(ctx);
 		}
 	});
 

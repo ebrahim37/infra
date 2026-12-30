@@ -1,0 +1,20 @@
+{
+  "maxSubagentDepth": 1,
+  "disabledFeatures": [
+    "agent-management",
+    "watchdog",
+    "panes",
+    "missions",
+    "lane-management",
+    "spawn-budget-grants",
+    "preflight",
+    "lane-metadata",
+    "gates",
+    "extension-bindings",
+    "external-machines",
+    "session-sharing",
+    "workflow-scripts"
+  ],
+  "missions": { "enabled": false },
+  "scheduledRuns": { "enabled": false }
+}

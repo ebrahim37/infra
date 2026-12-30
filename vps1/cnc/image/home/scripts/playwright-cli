@@ -1,0 +1,14 @@
+#!/bin/sh
+# the playwright-cli a project got from `pi install -l npm:@playwright/cli`, with the system's chromium
+set -eu
+d=$PWD
+while [ ! -x "$d/.pi/npm/node_modules/.bin/playwright-cli" ]; do
+	[ "$d" != / ] || { echo "playwright-cli: this project doesn't have it, run pi install -l npm:@playwright/cli" >&2; exit 127; }
+	d=$(dirname "$d")
+done
+export PLAYWRIGHT_MCP_EXECUTABLE_PATH="${PLAYWRIGHT_MCP_EXECUTABLE_PATH:-$(command -v chromium)}"
+export PLAYWRIGHT_MCP_BROWSER="${PLAYWRIGHT_MCP_BROWSER:-chromium}"
+# not in the project it runs in
+export PLAYWRIGHT_MCP_OUTPUT_DIR="${PLAYWRIGHT_MCP_OUTPUT_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pi/browser}"
+export PLAYWRIGHT_MCP_FILE_PATHS="${PLAYWRIGHT_MCP_FILE_PATHS:-absolute}"
+exec "$d/.pi/npm/node_modules/.bin/playwright-cli" "$@"

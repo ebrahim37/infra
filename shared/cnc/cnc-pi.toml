@@ -1,0 +1,5 @@
+# pi, for the cncs that include this after cnc.toml
+secret = ["shared.ntfy_token:/etc/secrets/ntfy_token"]
+containerfile = ['''
+RUN su - ebrahim -c 'bash -lc "pnpm add --global @earendil-works/pi-coding-agent@1.12.0"'
+''']

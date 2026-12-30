@@ -11,7 +11,7 @@ export PATH="$HOME/scripts:$PATH"
 export XDG_CACHE_HOME=/var/tmp/cache
 export XDG_STATE_HOME=/var/tmp/state
 export npm_config_cache="$XDG_CACHE_HOME/npm"
-# pi's state, for ~/scripts/pi and claude-auth
+# pi's state, for ~/scripts/pi
 export PI_CODING_AGENT_DIR=/data/pi
 
 # non-interactive ssh commands get the above exports too

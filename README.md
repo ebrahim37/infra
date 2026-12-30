@@ -238,12 +238,16 @@ Every cnc is `shared/cnc/cnc-x86.toml` (arch) or `cnc-arm.toml` (alpine) plus `s
 from the repos or, on Arch, the AUR. A cnc mounts only the volumes its declaration lists (homelab's:
 the music ones its scripts use).
 
-Every cnc has pi (`~/scripts/pi`), with its logins, sessions and packages in
+homelab's and vps1's cncs have pi (`~/scripts/pi`, `shared/cnc/cnc-pi.toml`), with its logins, sessions and packages in
 `/data/pi` and its config from `shared/cnc/files/home/.config/pi` (linked into `/data/pi`).
-Logins: `/login openai-codex` in pi for ChatGPT, `claude-auth login` for Claude (pi-claude-bridge,
-models `claude-bridge/...`), `/login` → Google Antigravity (ACP) for Antigravity (not on Alpine: Google ships its server for
-glibc only, so the provider refuses to log in there). Its footer shows the active provider's remaining 5-hour and
+Logins: `/login openai-codex` in pi for ChatGPT, `/login` → Google Antigravity (ACP) for Antigravity, which only gets its
+web tools and uses pi's for the rest. The footer shows the active provider's remaining 5-hour and
 7-day quota, and it notifies `NTFY_URL` (vps1's `omp` topic) when it waits for you or is done.
+It starts with `gpt-6.2-sol` at medium effort and compacts at 250k tokens (Antigravity at 400k). `extensions/` there has its own
+tools and `settings.json` pins the packages: `oppi.ts` (bash, edit and argument handling adapted from
+huggingface/oppi, whose revision it names), `ask-user.ts`, pi-subagents and pi-web-access (searches with the ChatGPT
+subscription, then Exa). `/ntfy-test` checks notifications, whose token is `shared.ntfy_token`
+(`NTFY_TOKEN` overrides it). For a browser in a project on vps1, run `pi install -l npm:@playwright/cli@0.1.27` in it.
 
 `build = [dirs]` merges the directories into one build context with a `Containerfile` at its
 root, or `containerfile = '''...'''` writes it there (on its own it builds from an empty context); a list's pieces, which includes add up, are joined

@@ -14,8 +14,6 @@ RUN apk add --no-cache \
 		croc \
 		curl \
 		eza \
-		# for pi
-		fd \
 		git \
 		iproute2 \
 		less \
@@ -34,8 +32,6 @@ RUN apk add --no-cache \
 		pnpm \
 		podman \
 		python3 \
-		# for pi
-		ripgrep \
 		sudo \
 		tmux \
 		# cnc.toml sets TZ

@@ -1,2 +1,4 @@
-include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml"]
+include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml", "../../shared/cnc/cnc-pi.toml"]
 build = ["../../shared/cnc/files", "image"]
+# for playwright-cli
+packages = ["chromium"]

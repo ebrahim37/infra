@@ -1,11 +1,78 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "defaultProvider": "claude-bridge",
-  "defaultModel": "claude-opus-5-5",
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "medium",
+  "compaction": {
+    "modelOverrides": {
+      "openai-codex/gpt-6.1-sol": {
+        "reserveTokens": 250000
+      },
+      "openai-codex/gpt-6.1-terra": {
+        "reserveTokens": 250000
+      },
+      "openai-codex/gpt-6.2-sol": {
+        "reserveTokens": 250000
+      }
+    }
+  },
   "packages": [
-    "npm:pi-claude-bridge",
-    "npm:pi-antigravity-acp-provider",
-    "npm:pi-web-access"
-  ]
+    "npm:pi-antigravity-acp-provider@0.1.27",
+    "npm:pi-web-access@0.49.0",
+    {
+      "source": "npm:pi-subagents@0.91.0",
+      "prompts": [],
+      "skills": []
+    }
+  ],
+  "subagents": {
+    "defaultSubagentOnlyExtensions": [
+      "~/.config/pi/extensions/oppi.ts"
+    ],
+    "agentOverrides": {
+      "scout": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls"
+        ],
+        "output": false
+      },
+      "researcher": {
+        "tools": [
+          "read",
+          "web_search",
+          "fetch_content",
+          "get_search_content",
+          "source_check"
+        ],
+        "output": false,
+        "subagentOnlyExtensions": [
+          "~/.config/pi/lib/web-access.ts"
+        ]
+      },
+      "evidence-auditor": {
+        "disabled": true
+      },
+      "claude-code": {
+        "disabled": true
+      },
+      "claude-code-writer": {
+        "disabled": true
+      },
+      "codex-exec": {
+        "disabled": true
+      },
+      "codex-exec-writer": {
+        "disabled": true
+      },
+      "cursor-agent": {
+        "disabled": true
+      },
+      "cursor-agent-writer": {
+        "disabled": true
+      }
+    }
+  }
 }
