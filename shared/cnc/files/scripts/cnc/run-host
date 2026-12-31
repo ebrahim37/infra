@@ -5,7 +5,6 @@ set -eu
 tty=
 mode=command
 if [ "${1:?usage: run-host <command> [args]}" = --btop ]; then
-	# Select the CNC binary and request a terminal for the interactive UI.
 	bin=/usr/bin/btop
 	real=$bin
 	tty=-t

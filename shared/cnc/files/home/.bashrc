@@ -1,7 +1,8 @@
 export EDITOR=nvim
 export VISUAL=nvim
 
-# local commands override the distribution's versions (btop, croc).
+export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+[[ :$PATH: == *:"$PNPM_HOME/bin":* ]] || export PATH="$PNPM_HOME/bin:$PATH"
 [[ $PATH == /usr/local/bin:* ]] || export PATH="/usr/local/bin:$PATH"
 
 # caches and state (undo, shada, viminfo) on /var/tmp, where systemd deletes what is untouched for
@@ -9,7 +10,6 @@ export VISUAL=nvim
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/var/tmp/cache}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-/var/tmp/state}"
 export npm_config_cache="${npm_config_cache:-$XDG_CACHE_HOME/npm}"
-# sshd starts with a fresh environment.
 [ ! -d /etc/pi ] || export PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-/data/pi}"
 
 # non-interactive ssh commands get the above exports too

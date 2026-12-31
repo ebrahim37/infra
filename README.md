@@ -238,9 +238,11 @@ Every cnc is `shared/cnc/cnc-x86.toml` (arch) or `cnc-arm.toml` (alpine) plus `s
 from the repos or, on Arch, the AUR. A cnc mounts only the volumes its declaration lists (homelab's:
 the music ones its scripts use).
 
-The CNC commands are installed in `/usr/local/bin`. Homelab's and vps1's CNCs include `shared/cnc/cnc-pi.toml`,
-which installs the pinned npm release of Pi with pnpm and puts the shared config from `shared/cnc/files/pi` in `/etc/pi`. At container startup
-it links the managed files into `/data/pi`, where Pi keeps its logins, sessions, and packages.
+The CNC scripts are installed in `/usr/local/bin`. Pi, Playwright CLI, and `http-server` use pnpm's
+user bin directory, `~/.local/share/pnpm/bin`. The `http` and `https` helpers run `http-server` with sudo.
+Homelab's and vps1's CNCs include `shared/cnc/cnc-pi.toml`, which installs the pinned Pi release and puts the
+shared config from `shared/cnc/files/pi` in `/etc/pi`. At startup, systemd-tmpfiles creates any missing
+configuration links in `/data/pi`, where Pi keeps its logins, sessions, and packages.
 Logins: `/login openai-codex` in pi for ChatGPT, `/login` → Google Antigravity (ACP) for Antigravity, which only gets its
 web tools and uses pi's for the rest. The footer shows the active provider's remaining 5-hour and
 7-day quota, and it notifies `NTFY_URL` (vps1's `omp` topic) when it waits for you or is done.
@@ -249,12 +251,12 @@ tools and `settings.json` pins the packages: `oppi.ts` (bash, edit and argument 
 huggingface/oppi, whose revision it names), `ask-user.ts`, pi-subagents and pi-web-access (searches with the ChatGPT
 subscription, then Exa). `/ntfy-test` checks notifications, whose token is `shared.ntfy_token`
 (`NTFY_TOKEN` overrides it). The vps1 CNC includes `playwright-cli` and Chromium. Enable the Pi skill
-in each project that uses it, for example `/data/blog`.
+in each project that uses it, for example `/data/blog`. Remove any old `.pi/skills/playwright-cli` symlink
+before installing the skill.
 
 ```sh
 cd /data/blog
-mkdir -p .pi/skills
-ln -sT /usr/local/lib/node_modules/@playwright/cli/skills/playwright-cli .pi/skills/playwright-cli
+playwright-cli install --skills=agents
 ```
 
 Start Pi and run Playwright from the project root. Playwright reads that project's

@@ -1,5 +1,4 @@
 #!/bin/sh
-# Use the shared relay and keep Croc's config in XDG_STATE_HOME.
 set -eu
 s=${CROC_SECRETS_DIR:-/etc/secrets}
 d=${XDG_STATE_HOME:-$HOME/.local/state}/croc

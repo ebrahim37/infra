@@ -1,6 +1,5 @@
 // ntfy and a terminal bell when pi waits for an answer, decision or approval (any blocking prompt)
 // and when it is done
-// NTFY_URL is the topic's url, NTFY_TOKEN its access token
 import { hostname } from "node:os";
 import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
