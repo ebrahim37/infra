@@ -3,6 +3,7 @@
 // NTFY_URL is the topic's url, NTFY_TOKEN its access token
 import { hostname } from "node:os";
 import { basename } from "node:path";
+import { readFile } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 // kept here across /reload and out of the environment of the agent's commands, whose output the model sees
@@ -14,7 +15,7 @@ export default function (pi: ExtensionAPI) {
 	// a background subagent, or a pi that another pi's bash tool runs: the outer one notifies
 	if (process.env.PI_SUBAGENT_CHILD === "1" || (process.env.PI_SESSION_ID && !process.stdout.isTTY)) return;
 
-	const url = process.env.NTFY_URL;
+	const url = process.env.NTFY_URL ?? "https://ntfy.ebra.dev/omp";
 	const host = (process.env.HOSTNAME || hostname()).split(".")[0];
 	// a prompt span (nested prompts are one) or a settled run notifies once
 	let waiting = false;
@@ -34,7 +35,9 @@ export default function (pi: ExtensionAPI) {
 		// headers are latin-1, ntfy decodes rfc 2047
 		const title = `=?UTF-8?B?${Buffer.from(`pi on ${where}`).toString("base64")}?=`;
 		const headers: Record<string, string> = { Title: title, Tags: tags, Priority: "high" };
-		const token = kept.ntfyToken;
+		const token = kept.ntfyToken ||
+			(await readFile("/etc/secrets/ntfy_token", "utf8").catch(() => "")).trim() ||
+			(await readFile("/run/secrets/ntfy_token", "utf8").catch(() => "")).trim();
 		if (token) headers.Authorization = `Bearer ${token}`;
 		try {
 			const response = await fetch(url, { method: "POST", headers, body: message, signal: AbortSignal.timeout(5000) });

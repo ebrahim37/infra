@@ -1,18 +1,16 @@
 export EDITOR=nvim
 export VISUAL=nvim
 
-export PNPM_HOME="$HOME/.local/share/pnpm"
-export PATH="$PATH:$PNPM_HOME/bin"
-# prepend so ~/scripts/pi etc takes precedence
-export PATH="$HOME/scripts:$PATH"
+# local commands override the distribution's versions (btop, croc).
+[[ $PATH == /usr/local/bin:* ]] || export PATH="/usr/local/bin:$PATH"
 
 # caches and state (undo, shada, viminfo) on /var/tmp, where systemd deletes what is untouched for
 # 30 days (only on arch cnc)
-export XDG_CACHE_HOME=/var/tmp/cache
-export XDG_STATE_HOME=/var/tmp/state
-export npm_config_cache="$XDG_CACHE_HOME/npm"
-# pi's state, for ~/scripts/pi
-export PI_CODING_AGENT_DIR=/data/pi
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/var/tmp/cache}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-/var/tmp/state}"
+export npm_config_cache="${npm_config_cache:-$XDG_CACHE_HOME/npm}"
+# sshd starts with a fresh environment.
+[ ! -d /etc/pi ] || export PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-/data/pi}"
 
 # non-interactive ssh commands get the above exports too
 [[ $- != *i* ]] && return

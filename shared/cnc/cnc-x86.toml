@@ -48,7 +48,7 @@ RUN install -m 0444 /dev/null /etc/machine-id \
 
 COPY vimrc /etc/vimrc
 
-COPY --chown=ebrahim:ebrahim --chmod=0755 <<'EOF' /home/ebrahim/scripts/yay
+COPY --chmod=0755 <<'EOF' /usr/local/bin/yay
 #!/bin/sh
 mkdir -p /var/tmp/yay-config
 XDG_CONFIG_HOME=/var/tmp/yay-config exec /usr/bin/yay "$@"
@@ -58,14 +58,14 @@ RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
 	&& chown -R ebrahim:ebrahim /tmp/yay-bin \
 	&& su - ebrahim -c 'cd /tmp/yay-bin && makepkg -i --noconfirm --cleanbuild --clean' \
 	&& rm -rf /tmp/yay-bin \
-	&& su - ebrahim -c '~/scripts/yay -Yc --noconfirm && ~/scripts/yay -Scc --noconfirm'
+	&& su - ebrahim -c '/usr/local/bin/yay -Yc --noconfirm && /usr/local/bin/yay -Scc --noconfirm'
 
 # how cnc.toml installs the host's own packages, from the repos or the AUR
 COPY --chmod=0755 <<'EOF' /usr/local/bin/install-packages
 #!/bin/sh
 set -e
-su - ebrahim -c "~/scripts/yay -S --noconfirm --needed $*"
-su - ebrahim -c '~/scripts/yay -Yc --noconfirm && ~/scripts/yay -Scc --noconfirm'
+su - ebrahim -c "/usr/local/bin/yay -S --noconfirm --needed $*"
+su - ebrahim -c '/usr/local/bin/yay -Yc --noconfirm && /usr/local/bin/yay -Scc --noconfirm'
 EOF
 
 ENTRYPOINT ["/sbin/init"]

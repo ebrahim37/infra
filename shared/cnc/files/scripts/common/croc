@@ -1,16 +1,11 @@
 #!/bin/sh
-# the next croc in PATH, through the shared relay, its config in XDG_STATE_HOME instead of
-# ~/.config/croc (as root too: sudo ~/scripts/croc)
-# secrets: the cnc's in /etc/secrets, nixos' sops ones in /run/secrets
+# Use the shared relay and keep Croc's config in XDG_STATE_HOME.
 set -eu
-s=/etc/secrets
-[ -r "$s/croc_secret" ] || s=/run/secrets
+s=${CROC_SECRETS_DIR:-/etc/secrets}
 d=${XDG_STATE_HOME:-$HOME/.local/state}/croc
 mkdir -p "$d"
-self=$(cd "${0%/*}" && pwd)
-croc=$(IFS=:; for dir in $PATH; do [ "$dir" != "$self" ] && [ -x "$dir/croc" ] && { echo "$dir/croc"; break; }; done)
-[ -n "$croc" ] || { echo "croc: no croc in PATH besides this wrapper" >&2; exit 127; }
+CROC_SECRET=$(cat "$s/croc_secret")
+CROC_PASS=$(cat "$s/croc_password")
 CROC_CONFIG_DIR=$d \
-	CROC_SECRET="$(cat "$s/croc_secret")" \
-	CROC_PASS="$(cat "$s/croc_password")" \
-	exec "$croc" --disable-clipboard --relay "vps1.ebra.dev:53889" "$@"
+	CROC_SECRET=$CROC_SECRET CROC_PASS=$CROC_PASS \
+	exec "${CROC_BIN:-/usr/bin/croc}" --disable-clipboard --relay "vps1.ebra.dev:53889" "$@"

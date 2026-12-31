@@ -35,6 +35,8 @@ env = [
 ]
 # appended to the cnc-x86/arm.toml containerfile
 containerfile = ['''
+ENV XDG_CACHE_HOME=/var/tmp/cache XDG_STATE_HOME=/var/tmp/state npm_config_cache=/var/tmp/cache/npm
+
 # nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
 RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets \
@@ -47,13 +49,14 @@ RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
 COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
 COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
-# the common/ scripts are also used in my nixos setup
-COPY --chown=ebrahim:ebrahim scripts/common/ scripts/cnc/ /home/ebrahim/scripts/
+# NixOS packages the common scripts separately.
+COPY scripts/common/ scripts/cnc/ /usr/local/bin/
 
-RUN su - ebrahim -c 'bash -lc "pnpm add --global http-server"'
+RUN npm --cache /tmp/cnc-npm-cache install --global --prefix /usr/local http-server \
+	&& rm -rf /tmp/cnc-npm-cache
 
 # pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
-RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'
+RUN su - ebrahim -c 'nvim --headless +qa'
 
 # install packages from <host>/cnc/cnc.cont.toml's packages = [...]
 ARG PACKAGES

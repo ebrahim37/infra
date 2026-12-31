@@ -1,5 +1,11 @@
 # pi, for the cncs that include this after cnc.toml
 secret = ["shared.ntfy_token:/etc/secrets/ntfy_token"]
 containerfile = ['''
-RUN su - ebrahim -c 'bash -lc "pnpm add --global @earendil-works/pi-coding-agent@1.12.0"'
+RUN PNPM_HOME=/opt/pi pnpm --config.global-bin-dir=/usr/local/bin add -g @earendil-works/pi-coding-agent@1.12.0
+COPY pi/ /etc/pi/
+# Pi writes its settings when preferences or global packages change.
+RUN chown ebrahim:ebrahim /etc/pi/settings.json
+COPY scripts/pi/start /usr/local/libexec/cnc-pi-start
+ENV PI_CODING_AGENT_DIR=/data/pi
+ENTRYPOINT ["/usr/local/libexec/cnc-pi-start"]
 ''']

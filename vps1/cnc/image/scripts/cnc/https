@@ -9,4 +9,4 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 infra "${HOSTNAME%%.*}" exec -- cat "$c.crt" > "$d/cert.pem"
 infra "${HOSTNAME%%.*}" exec -- cat "$c.key" > "$d/key.pem"
-sudo "$HOME/.local/share/pnpm/bin/http-server" "$@" -p "$port" --log-ip --ssl --cert "$d/cert.pem" --key "$d/key.pem" --robots
+sudo /usr/local/bin/http-server "$@" -p "$port" --log-ip --ssl --cert "$d/cert.pem" --key "$d/key.pem" --robots

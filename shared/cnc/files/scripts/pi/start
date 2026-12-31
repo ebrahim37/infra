@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+# The /data volume is mounted when the container starts.
+runuser -u ebrahim -- sh -eu -c '
+	dir=/data/pi
+	umask 077
+	for path in settings.json web-search.json APPEND_SYSTEM.md extensions antigravity-acp-provider/config.json; do
+		target=$dir/$path
+		if [ -L "$target" ] || [ ! -e "$target" ]; then
+			mkdir -p "${target%/*}"
+			ln -sfnT "/etc/pi/$path" "$target"
+		fi
+	done
+'
+exec /sbin/init "$@"
