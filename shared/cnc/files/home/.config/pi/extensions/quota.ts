@@ -1,5 +1,5 @@
-// Single-line footer. Quota comes from Codex rate-limit events and headers or
-// Antigravity's quota event API, without additional model requests.
+// Single-line footer. Quota comes from Codex's account usage API and rate-limit
+// events/headers, or Antigravity's quota event API. No extra inference requests.
 import { homedir } from "node:os";
 import { sep } from "node:path";
 import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
@@ -15,6 +15,9 @@ type CodexWindow = {
 	reset_at?: number;
 	reset_after_seconds?: number;
 };
+type CodexUsageWindow = Omit<CodexWindow, "window_minutes"> & { limit_window_seconds?: number };
+const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
+
 type AntigravityBucket = { window: string; remainingFraction: number; resetTime?: string };
 type AntigravityQuota = { groups: { displayName: string; buckets: AntigravityBucket[] }[] };
 
@@ -52,6 +55,8 @@ export default function (pi: ExtensionAPI) {
 	const remaining = new Map<string, Remaining>();
 
 	let requestRender: (() => void) | undefined;
+	let codexLookup: AbortController | undefined;
+	let codexLiveRevision = 0;
 
 	function installFooter(ctx: ExtensionContext) {
 		const home = homedir();
@@ -94,21 +99,22 @@ export default function (pi: ExtensionAPI) {
 						theme.fg("warning", quotaText("weekly", quota?.d7)),
 						theme.fg("error", quotaText("5h", quota?.h5)),
 					].join(divider);
-					const leftWidth = width - visibleWidth(right) - visibleWidth(divider);
+					const leftWidth = width - visibleWidth(right) - 2;
 					if (leftWidth < 12) return [withCache(width)];
 					const content = withCache(leftWidth);
-					return [content + " ".repeat(leftWidth - visibleWidth(content)) + divider + right];
+					return [content + " ".repeat(width - visibleWidth(right) - visibleWidth(content)) + right];
 				},
 			};
 		});
 	}
 
 	// codex names its windows primary and secondary, their length tells which is which
-	function codex(windows: CodexWindow[]) {
+	function codex(windows: CodexWindow[], live = true) {
 		const quota = { ...remaining.get("openai-codex") };
 		for (const window of windows) {
 			const key = window.window_minutes === 300 ? "h5" : window.window_minutes === 10080 ? "d7" : undefined;
 			if (!key || window.used_percent == null || !Number.isFinite(window.used_percent)) continue;
+			if (live) codexLiveRevision++;
 			const epoch = window.resets_at ?? window.reset_at;
 			const resetAt = epoch != null && epoch > 0 ? epoch * 1000
 				: window.reset_after_seconds != null ? Date.now() + window.reset_after_seconds * 1000
@@ -117,6 +123,42 @@ export default function (pi: ExtensionAPI) {
 		}
 		remaining.set("openai-codex", quota);
 		requestRender?.();
+	}
+
+	async function fetchCodexUsage(ctx: ExtensionContext) {
+		const model = ctx.model;
+		if (model?.provider !== "openai-codex" || codexLookup) return;
+		if (!ctx.modelRegistry.isUsingOAuth(model)) return;
+		const lookup = new AbortController();
+		codexLookup = lookup;
+		const revision = codexLiveRevision;
+		try {
+			const auth = (await ctx.modelRegistry.getProviderAuth(model.provider))?.auth;
+			const token = auth?.apiKey;
+			if (!token || lookup.signal.aborted) return;
+			// Use the same account claim as the Codex transport, only for routing.
+			const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+			const account = payload?.["https://api.openai.com/auth"]?.chatgpt_account_id;
+			if (typeof account !== "string" || !account) return;
+			const response = await fetch(codexUsageUrl, {
+				headers: { Authorization: `Bearer ${token}`, "ChatGPT-Account-Id": account, Accept: "application/json" },
+				redirect: "error",
+				signal: AbortSignal.any([lookup.signal, AbortSignal.timeout(5000)]),
+			});
+			if (!response.ok) return;
+			const data = await response.json() as {
+				rate_limit?: { primary_window?: CodexUsageWindow; secondary_window?: CodexUsageWindow };
+			};
+			// Don't overwrite newer usage from a model response that arrived during startup.
+			if (lookup.signal.aborted || codexLiveRevision !== revision) return;
+			const windows = [data?.rate_limit?.primary_window, data?.rate_limit?.secondary_window];
+			codex(windows.flatMap((window) => window?.limit_window_seconds == null ? [] :
+				[{ ...window, window_minutes: window.limit_window_seconds / 60 }]), false);
+		} catch {
+			// Leave unavailable quotas blank; normal Codex events can still fill them in.
+		} finally {
+			if (codexLookup === lookup) codexLookup = undefined;
+		}
 	}
 
 	// the websocket transport sends codex.rate_limits events
@@ -164,10 +206,20 @@ export default function (pi: ExtensionAPI) {
 		pi.events.emit("antigravity-acp:quota:request", { reply });
 	}
 
-	pi.on("session_start", (_event, ctx) => {
-		installFooter(ctx);
+	function refreshQuota(ctx: ExtensionContext) {
+		// Only fetch for the interactive footer, not headless or subagent runs.
+		if (!requestRender) return;
+		void fetchCodexUsage(ctx);
 		antigravity(ctx);
+	}
+
+	pi.on("session_start", (_event, ctx) => installFooter(ctx));
+	// Antigravity initializes its model registry in session_start. Wait until all
+	// startup handlers have run before asking it for quota.
+	pi.on("resources_discover", (_event, ctx) => refreshQuota(ctx));
+	pi.on("session_shutdown", () => codexLookup?.abort());
+	pi.on("model_select", (_event, ctx) => refreshQuota(ctx));
+	pi.on("agent_settled", (_event, ctx) => {
+		if (requestRender) antigravity(ctx);
 	});
-	pi.on("model_select", (_event, ctx) => antigravity(ctx));
-	pi.on("agent_settled", (_event, ctx) => antigravity(ctx));
 }
