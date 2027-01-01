@@ -1,0 +1,3 @@
+# Web client only: use this host's Navidrome URL (port 4533) when signing in.
+image = "docker.io/h7p3ri0n/airdrome:latest@sha256:125a8a61ad930c490a88a942128fe2fc91a42f1428166813987d73dab590938e"
+publish = ["8080:80"]
