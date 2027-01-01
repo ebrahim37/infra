@@ -50,7 +50,7 @@ COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
 # NixOS packages the common scripts separately.
 COPY scripts/common/ scripts/cnc/ /usr/local/bin/
 
-RUN su - ebrahim -c 'pnpm add -g http-server'
+RUN su - ebrahim -c 'bash -lc "pnpm add -g http-server"'
 
 # pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
 RUN su - ebrahim -c 'nvim --headless +qa'
