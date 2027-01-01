@@ -19,12 +19,8 @@ rm -f "$root"/boot/initramfs-*
 
 cp -a "$src/os/rootfs/." "$root/"
 echo "$HOST" > "$root/etc/hostname"
-if [ -s "$src/sysctl.conf" ]; then
-	install -D -m 0644 "$src/sysctl.conf" "$root/etc/sysctl.d/90-host.conf"
-fi
-if [ -s "$src/inittab" ]; then
-	cat "$src/inittab" >> "$root/etc/inittab"
-fi
+install -D -m 0644 "$src/sysctl.conf" "$root/etc/sysctl.d/90-host.conf"
+cat "$src/inittab" >> "$root/etc/inittab"
 mkdir -p "$root/etc/infra"
 cp "$src/host.env" "$src/clients" "$src/relays" "$root/etc/infra/"
 # the initramfs of an infra.key=remote (or tpm) host serves `infra <host> unlock` with this key

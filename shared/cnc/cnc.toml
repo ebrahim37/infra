@@ -35,8 +35,6 @@ env = [
 ]
 # appended to the cnc-x86/arm.toml containerfile
 containerfile = ['''
-ENV XDG_CACHE_HOME=/var/tmp/cache XDG_STATE_HOME=/var/tmp/state npm_config_cache=/var/tmp/cache/npm
-
 # nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
 RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets \

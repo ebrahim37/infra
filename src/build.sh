@@ -20,6 +20,7 @@ for a in "$@"; do
 	*) echo "usage: ./build.sh [--x86] [--arm] [--publish]" >&2; exit 2 ;;
 	esac
 done
+archs=${archs:-x86 arm}
 
 target() {
 	case $1 in
@@ -47,7 +48,7 @@ if [ "$publish" ]; then
 	git branch -r --contains "$commit" | grep -q . || { echo "--publish needs HEAD pushed" >&2; exit 1; }
 fi
 
-for arch in ${archs:-x86 arm}; do
+for arch in $archs; do
 	target "$arch"
 	podman run --rm -v "$PWD:/src:ro" -v "$PWD/objects:/objects" -w /src \
 		-e RUSTUP_HOME=/objects/rustup -e CARGO_HOME=/objects/cargo -e CARGO_TARGET_DIR=/objects/target-$arch \
@@ -73,7 +74,7 @@ id=$(api -X POST "https://api.github.com/$repo/releases" \
 	grep -o '"id": *[0-9]*' | head -n 1 | grep -o '[0-9]*$')
 sums=objects/SHA256SUMS
 : >"$sums"
-for arch in ${archs:-x86 arm}; do
+for arch in $archs; do
 	target "$arch"
 	name=infra-${t%%-*}
 	api -X POST -H 'Content-Type: application/octet-stream' --data-binary "@objects/target-$arch/$t/release/infra" \
