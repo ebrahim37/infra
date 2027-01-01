@@ -1,4 +1,4 @@
-image = "ghcr.io/ebrahim37/mailrr:latest@sha256:fffb3c163a3860402e1260c7f64532b9127ede6d8f7e2efc18e2018d4f79da01"
+image = "ghcr.io/ebrahim37/mailrr:latest@sha256:c2c6a067a527dac233849aba97e9d726fb101765cad4d39973047a2c51b2fc42"
 after = ["tailscale-client"]
 publish = ["100.64.0.2:5150:5150"]
 env = [
