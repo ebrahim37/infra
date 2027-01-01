@@ -53,7 +53,7 @@ COPY scripts/common/ scripts/cnc/ /usr/local/bin/
 RUN su - ebrahim -c 'bash -lc "pnpm add -g http-server"'
 
 # pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
-RUN su - ebrahim -c 'nvim --headless +qa'
+RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'
 
 # install packages from <host>/cnc/cnc.cont.toml's packages = [...]
 ARG PACKAGES
