@@ -233,10 +233,11 @@ get pasta and may publish ports from 1024 up; a host that needs lower ones sets
 GPU render nodes (`/dev/dri/renderD*`) are root's only; a rootless container that uses the GPU
 gives them to the rootless user's group in its `pre` (homelab's stremio-server).
 
-Every cnc is `shared/cnc/cnc-x86.toml` (arch) or `cnc-arm.toml` (alpine) plus `shared/cnc/cnc.toml`; its `packages`
-(e.g. smartmontools, for `run-host smartctl -a /dev/sda`) are installed on top of the base image,
-from the repos or, on Arch, the AUR. A cnc mounts only the volumes its declaration lists (homelab's:
-the music ones its scripts use).
+Every CNC starts with `shared/cnc/cnc-x86.toml` (Arch) or `cnc-arm.toml` (Alpine), then
+`cnc.toml` installs the host's `packages` (from the repos or, on Arch, the AUR) and `http-server`.
+Optional tools follow. `cnc-home.toml` preinstalls Neovim plugins from its config and copies the rest
+of the home files, SSH config, and scripts last, so editing them can reuse the install layers.
+A CNC mounts only the volumes its declaration lists (for homelab, the music ones its scripts use).
 
 The CNC scripts are installed in `/usr/local/bin`. Pi, Playwright CLI, and `http-server` use pnpm's
 user bin directory, `~/.local/share/pnpm/bin`. The `http` and `https` helpers run `http-server` with sudo.
@@ -266,9 +267,10 @@ to `/usr/bin/chromium`.
 
 `build = [dirs]` merges the directories into one build context with a `Containerfile` at its
 root, or `containerfile = '''...'''` writes it there (on its own it builds from an empty context); a list's pieces, which includes add up, are joined
-in include order (a cnc's starts in cnc-x86.toml or cnc-arm.toml and ends in cnc.toml). Base images go in the declaration, as build arguments: `from = { BASE = "alpine:3.24@sha256:..." }`
-with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of a multi-stage build);
-`packages = [...]` is the build argument `PACKAGES` (the names, space-separated).
+in include order. Base images go in the declaration as build arguments: `from = { BASE = "alpine:3.24@sha256:..." }`
+with `ARG BASE` / `FROM $BASE` in the Containerfile (one argument per `FROM` of a multi-stage build).
+`packages = [...]` is the build argument `PACKAGES` (the names, space-separated). Both `from` and
+`packages` affect the image build hash.
 
 `infra local watch` (kept running by init) checks every minute: it runs health checks (podman
 runs none by itself without systemd), starts containers that stopped by themselves (not those

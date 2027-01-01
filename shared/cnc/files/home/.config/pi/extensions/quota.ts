@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { sep } from "node:path";
 import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 type QuotaWindow = { percent: number; resetAt?: number };
 type Remaining = { h5?: QuotaWindow; d7?: QuotaWindow };
@@ -23,6 +23,25 @@ type AntigravityQuota = { groups: { displayName: string; buckets: AntigravityBuc
 
 const percent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 const tokens = (n: number) => n < 1000 ? `${n}` : `${Math.round(n / 100) / 10}k`;
+
+const footerPalette = {
+	dark: {
+		model: rgbColor(0xc4, 0xb5, 0xfd),
+		cwd: rgbColor(0x7d, 0xd3, 0xfc),
+		context: rgbColor(0x86, 0xef, 0xac),
+		cache: rgbColor(0xfd, 0xe6, 0x8a),
+		weekly: rgbColor(0xfd, 0xba, 0x74),
+		short: rgbColor(0xfd, 0xa4, 0xaf),
+	},
+	light: {
+		model: rgbColor(0x6d, 0x28, 0xd9),
+		cwd: rgbColor(0x03, 0x69, 0xa1),
+		context: rgbColor(0x16, 0x65, 0x34),
+		cache: rgbColor(0x85, 0x4d, 0x0e),
+		weekly: rgbColor(0x9a, 0x34, 0x12),
+		short: rgbColor(0x9f, 0x12, 0x39),
+	},
+};
 
 function quotaText(label: string, quota?: QuotaWindow) {
 	if (!quota) return `${label} —`;
@@ -74,6 +93,8 @@ export default function (pi: ExtensionAPI) {
 					if (requestRender === redraw) requestRender = undefined;
 				},
 				render(width) {
+					const palette = footerPalette[theme.appearance];
+					const paint = (segment: keyof typeof palette, text: string) => theme.style(text, { fg: palette[segment] });
 					const divider = theme.fg("dim", " · ");
 					const branch = footerData.getGitBranch();
 					const usage = ctx.getContextUsage();
@@ -81,13 +102,13 @@ export default function (pi: ExtensionAPI) {
 						? `context ${Math.round(usage.percent)}% (${tokens(usage.tokens)}/${tokens(usage.contextWindow)})`
 						: "context —";
 					const left = [
-						theme.fg("accent", ctx.model ? `${ctx.model.id} ${pi.getThinkingLevel()}` : "no model"),
-						theme.fg("success", `${cwd}${branch ? ` (${branch})` : ""}`),
-						theme.fg("toolTitle", context),
+						paint("model", ctx.model ? `${ctx.model.id} ${pi.getThinkingLevel()}` : "no model"),
+						paint("cwd", `${cwd}${branch ? ` (${branch})` : ""}`),
+						paint("context", context),
 					].join(divider);
 					const cache = cacheText(ctx);
 					const withCache = (space: number) => {
-						const text = cache ? left + divider + theme.fg("mdLink", cache) : left;
+						const text = cache ? left + divider + paint("cache", cache) : left;
 						return truncateToWidth(visibleWidth(text) <= space ? text : left, space);
 					};
 					const provider = ctx.model?.provider;
@@ -95,10 +116,11 @@ export default function (pi: ExtensionAPI) {
 						return [withCache(width)];
 					}
 					const quota = remaining.get(provider);
-					const right = [
-						theme.fg("warning", quotaText("weekly", quota?.d7)),
-						theme.fg("error", quotaText("5h", quota?.h5)),
-					].join(divider);
+					const paintQuota = (segment: "weekly" | "short", label: string, window?: QuotaWindow) => {
+						const text = quotaText(label, window);
+						return window && window.percent <= 15 ? theme.style(text, { fg: "error", bold: true }) : paint(segment, text);
+					};
+					const right = [paintQuota("weekly", "weekly", quota?.d7), paintQuota("short", "5h", quota?.h5)].join(divider);
 					const leftWidth = width - visibleWidth(right) - 2;
 					if (leftWidth < 12) return [withCache(width)];
 					const content = withCache(leftWidth);

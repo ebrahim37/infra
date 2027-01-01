@@ -235,7 +235,6 @@ pub fn read_toml(path: &Path) -> Result<toml::Table> {
     std::fs::read_to_string(path)?.parse().at(path.display())
 }
 
-/// with the `./` files it uses (volumes, env files) and the hash of its build context and `from` images
 fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     let dir = path.parent().unwrap();
     let mut src = Source { name: name.into(), table: with_includes(path)?, ..Default::default() };
@@ -279,8 +278,29 @@ fn source(name: &str, path: &Path) -> Result<(Source, Option<Vec<u8>>)> {
     if let Some(from) = src.table.get("from") {
         digest.update(&serde_json::to_vec(from)?);
     }
+    if let Some(packages) = src.table.get("packages") {
+        digest.update(b"\0packages\0");
+        digest.update(&serde_json::to_vec(packages)?);
+    }
     src.build = Some(net::hex(digest.finish().as_ref()));
     Ok((src, Some(ctx)))
+}
+
+#[test]
+fn packages_affect_build_hash() {
+    let root = std::env::temp_dir().join(format!("infra-package-hash-test-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("cnc.cont.toml");
+    let digest = |packages: &str, env: &str| {
+        std::fs::write(&path, format!("containerfile = 'FROM scratch'\npackages = {packages}\nenv = {env}\n")).unwrap();
+        source("cnc", &path).unwrap().0.build.unwrap()
+    };
+    let original = digest(r#"["exfatprogs"]"#, r#"["TZ=UTC"]"#);
+    let changed_packages = digest(r#"["exfatprogs", "smartmontools"]"#, r#"["TZ=UTC"]"#);
+    let changed_env = digest(r#"["exfatprogs"]"#, r#"["TZ=America/Toronto"]"#);
+    std::fs::remove_dir_all(root).unwrap();
+    assert_ne!(original, changed_packages);
+    assert_eq!(original, changed_env);
 }
 
 /// manifest.json, the still-encrypted secrets.toml and one <name>.ctx build context per built

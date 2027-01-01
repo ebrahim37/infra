@@ -1,6 +1,6 @@
 secret = ["shared.ntfy_token:/etc/secrets/ntfy_token"]
 containerfile = ['''
-RUN su - ebrahim -c 'pnpm add -g @earendil-works/pi-coding-agent@1.12.0'
+RUN su - ebrahim -c 'bash -lc "pnpm add -g @earendil-works/pi-coding-agent@1.12.0"'
 
 COPY <<'EOF' /etc/tmpfiles.d/cnc-pi.conf
 d /data/pi :0700 :ebrahim :ebrahim -

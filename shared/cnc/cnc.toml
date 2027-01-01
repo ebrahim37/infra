@@ -33,8 +33,24 @@ file-owner = 1000
 env = [
 	"TZ=America/Toronto",
 ]
-# appended to the cnc-x86/arm.toml containerfile
 containerfile = ['''
+ARG PACKAGES
+RUN [ -z "$PACKAGES" ] || install-packages $PACKAGES
+
+COPY <<'EOF' /etc/profile.d/10-cnc-env.sh
+export PNPM_HOME="$HOME/.local/share/pnpm"
+case ":$PATH:" in
+	*":$PNPM_HOME/bin:"*) ;;
+	*) export PATH="$PNPM_HOME/bin:$PATH" ;;
+esac
+
+# on Arch CNCs, systemd expires untouched files in /var/tmp after 30 days
+export XDG_CACHE_HOME=/var/tmp/cache
+export XDG_STATE_HOME=/var/tmp/state
+export npm_config_cache="$XDG_CACHE_HOME/npm"
+EOF
+RUN su - ebrahim -c 'bash -lc "pnpm add -g http-server"'
+
 # nested rootless podman: subordinate ids after the host's own rootless range (100000:65536)
 RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	&& install -d -m 0700 -o ebrahim -g ebrahim /etc/secrets \
@@ -43,21 +59,6 @@ RUN echo 'ebrahim:165536:65536' | tee /etc/subuid > /etc/subgid \
 	# no bell sounds and colorized lists when tab-completing in bash
 	&& printf '%s\n' '$include /etc/inputrc' 'set bell-style none' 'set colored-stats on' > /etc/inputrc.cnc \
 	&& echo 'export INPUTRC=/etc/inputrc.cnc' > /etc/profile.d/10-cnc-completion.sh
-
-COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
-COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
-COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
-# NixOS packages the common scripts separately.
-COPY scripts/common/ scripts/cnc/ /usr/local/bin/
-
-RUN su - ebrahim -c 'bash -lc "pnpm add -g http-server"'
-
-# pre-install vim.pack plugins, so nvim's first start doesn't ask to install them
-RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'
-
-# install packages from <host>/cnc/cnc.cont.toml's packages = [...]
-ARG PACKAGES
-RUN [ -z "$PACKAGES" ] || install-packages $PACKAGES
 
 # the host's infra binary (a file mount would miss upgrades)
 RUN ln -s /opt/infra/infra /usr/local/bin/infra

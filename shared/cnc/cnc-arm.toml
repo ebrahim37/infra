@@ -59,9 +59,8 @@ RUN printf '%s\n' 'SSHD_BINARY=/usr/sbin/sshd.pam' 'key_types_to_generate="mldsa
 	&& rc-update add syslog boot \
 	&& rc-update add cgroups \
 	&& rc-update add sshd default \
-	&& rm -f /etc/motd
-
-COPY vimrc /etc/vim/vimrc
+	&& rm -f /etc/motd \
+	&& ln -sf /etc/vimrc /etc/vim/vimrc
 
 # how cnc.toml installs the host's own packages
 COPY --chmod=0755 <<'EOF' /usr/local/bin/install-packages

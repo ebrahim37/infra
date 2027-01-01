@@ -1,0 +1,11 @@
+containerfile = ['''
+COPY --chown=ebrahim:ebrahim home/.config/nvim/ /home/ebrahim/.config/nvim/
+RUN su - ebrahim -c 'bash -lc "nvim --headless +qa"'
+
+COPY vimrc /etc/vimrc
+COPY sshd.conf /etc/ssh/sshd_config.d/10-cnc.conf
+COPY --chown=ebrahim:ebrahim ssh_config /home/ebrahim/.ssh/config
+COPY --chown=ebrahim:ebrahim home/ /home/ebrahim/
+# the common scripts are packaged separately on NixOS
+COPY scripts/common/ scripts/cnc/ /usr/local/bin/
+''']

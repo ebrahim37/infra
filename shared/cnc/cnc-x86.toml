@@ -46,8 +46,6 @@ RUN install -m 0444 /dev/null /etc/machine-id \
 	&& systemctl mask systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
 		systemd-udev-trigger.service systemd-udev-settle.service
 
-COPY vimrc /etc/vimrc
-
 COPY --chmod=0755 <<'EOF' /usr/local/bin/yay
 #!/bin/sh
 mkdir -p /var/tmp/yay-config

@@ -1,4 +1,8 @@
 # with what format-usb and `run-host smartctl` need
-include = ["../../shared/cnc/cnc-arm.toml", "../../shared/cnc/cnc.toml"]
+include = [
+	"../../shared/cnc/cnc-arm.toml",
+	"../../shared/cnc/cnc.toml",
+	"../../shared/cnc/cnc-home.toml",
+]
 build = ["../../shared/cnc/files"]
 packages = ["exfatprogs", "smartmontools", "wipefs"]

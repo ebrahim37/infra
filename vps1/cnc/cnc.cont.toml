@@ -1,7 +1,10 @@
-include = ["../../shared/cnc/cnc-x86.toml", "../../shared/cnc/cnc.toml", "../../shared/cnc/cnc-pi.toml"]
+include = [
+	"../../shared/cnc/cnc-x86.toml",
+	"../../shared/cnc/cnc.toml",
+	"../../shared/cnc/cnc-pi.toml",
+	"playwright.toml",
+	"../../shared/cnc/cnc-home.toml",
+]
 build = ["../../shared/cnc/files", "image"]
 # for playwright-cli
 packages = ["chromium"]
-containerfile = ['''
-RUN su - ebrahim -c 'pnpm add -g @playwright/cli@0.1.27'
-''']
