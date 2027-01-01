@@ -27,7 +27,7 @@
   ],
   "subagents": {
     "defaultSubagentOnlyExtensions": [
-      "/etc/pi/extensions/oppi.ts"
+      "/home/ebrahim/.config/pi/extensions/oppi.ts"
     ],
     "agentOverrides": {
       "scout": {
@@ -49,7 +49,7 @@
         ],
         "output": false,
         "subagentOnlyExtensions": [
-          "/etc/pi/lib/web-access.ts"
+          "/home/ebrahim/.config/pi/lib/web-access.ts"
         ]
       },
       "evidence-auditor": {

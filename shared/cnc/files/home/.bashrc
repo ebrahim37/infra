@@ -10,7 +10,7 @@ export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/var/tmp/cache}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-/var/tmp/state}"
 export npm_config_cache="${npm_config_cache:-$XDG_CACHE_HOME/npm}"
-[ ! -d /etc/pi ] || export PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-/data/pi}"
+export PI_CODING_AGENT_DIR=/data/pi
 
 # non-interactive ssh commands get the above exports too
 [[ $- != *i* ]] && return

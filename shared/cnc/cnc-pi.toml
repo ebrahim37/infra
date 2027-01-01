@@ -1,18 +1,14 @@
 secret = ["shared.ntfy_token:/etc/secrets/ntfy_token"]
 containerfile = ['''
 RUN su - ebrahim -c 'pnpm add -g @earendil-works/pi-coding-agent@1.12.0'
-COPY pi/ /etc/pi/
-# Pi writes its settings when preferences or global packages change.
-RUN chown ebrahim:ebrahim /etc/pi/settings.json
 
 COPY <<'EOF' /etc/tmpfiles.d/cnc-pi.conf
 d /data/pi :0700 :ebrahim :ebrahim -
 d /data/pi/antigravity-acp-provider :0700 :ebrahim :ebrahim -
-L /data/pi/settings.json - :ebrahim :ebrahim - /etc/pi/settings.json
-L /data/pi/web-search.json - :ebrahim :ebrahim - /etc/pi/web-search.json
-L /data/pi/APPEND_SYSTEM.md - :ebrahim :ebrahim - /etc/pi/APPEND_SYSTEM.md
-L /data/pi/extensions - :ebrahim :ebrahim - /etc/pi/extensions
-L /data/pi/antigravity-acp-provider/config.json - :ebrahim :ebrahim - /etc/pi/antigravity-acp-provider/config.json
+L+ /data/pi/settings.json - :ebrahim :ebrahim - /home/ebrahim/.config/pi/settings.json
+L+ /data/pi/web-search.json - :ebrahim :ebrahim - /home/ebrahim/.config/pi/web-search.json
+L+ /data/pi/APPEND_SYSTEM.md - :ebrahim :ebrahim - /home/ebrahim/.config/pi/APPEND_SYSTEM.md
+L+ /data/pi/extensions - :ebrahim :ebrahim - /home/ebrahim/.config/pi/extensions
+L+ /data/pi/antigravity-acp-provider/config.json - :ebrahim :ebrahim - /home/ebrahim/.config/pi/antigravity-acp-provider/config.json
 EOF
-ENV PI_CODING_AGENT_DIR=/data/pi
 ''']

@@ -240,9 +240,10 @@ the music ones its scripts use).
 
 The CNC scripts are installed in `/usr/local/bin`. Pi, Playwright CLI, and `http-server` use pnpm's
 user bin directory, `~/.local/share/pnpm/bin`. The `http` and `https` helpers run `http-server` with sudo.
-Homelab's and vps1's CNCs include `shared/cnc/cnc-pi.toml`, which installs the pinned Pi release and puts the
-shared config from `shared/cnc/files/pi` in `/etc/pi`. At startup, systemd-tmpfiles creates any missing
-configuration links in `/data/pi`, where Pi keeps its logins, sessions, and packages.
+Homelab's and vps1's CNCs include `shared/cnc/cnc-pi.toml`, which installs the pinned Pi release.
+The shared home files provide `~/.config/pi` in the image. At startup, the managed paths in
+`/data/pi` are linked to that config. `infra <host> reset cnc` restores the image's config. Use
+`infra <host> apply cnc` to build with changes from the repo. Pi keeps its logins, sessions, and packages in `/data/pi`.
 Logins: `/login openai-codex` in pi for ChatGPT, `/login` → Google Antigravity (ACP) for Antigravity, which only gets its
 web tools and uses pi's for the rest. The footer shows the active provider's remaining 5-hour and
 7-day quota, and it notifies `NTFY_URL` (vps1's `omp` topic) when it waits for you or is done.

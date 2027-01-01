@@ -10,12 +10,16 @@ RUN apk add --no-cache \
 		btop \
 		build-base \
 		busybox-openrc \
+		# nvim mason won't install clangd for arm automatically
 		clang-extra-tools \
 		croc \
 		curl \
 		eza \
 		git \
-		iproute2 \
+		# for ip command
+		iproute2-minimal \
+		# for ss command (ports script)
+		iproute2-ss \
 		less \
 		lsblk \
 		ncdu \
