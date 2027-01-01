@@ -51,7 +51,7 @@ COPY vimrc /etc/vimrc
 COPY --chmod=0755 <<'EOF' /usr/local/bin/yay
 #!/bin/sh
 mkdir -p /var/tmp/yay-config
-XDG_CONFIG_HOME=/var/tmp/yay-config exec /usr/bin/yay "$@"
+XDG_CACHE_HOME=/var/tmp/cache XDG_CONFIG_HOME=/var/tmp/yay-config exec /usr/bin/yay "$@"
 EOF
 
 RUN git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin \
