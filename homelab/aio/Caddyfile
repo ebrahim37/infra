@@ -13,6 +13,16 @@
 		reverse_proxy host.containers.internal:3000
 	}
 
+	@airdrome host airdrome.aio.{$BASE_DOMAIN}
+	handle @airdrome {
+		reverse_proxy host.containers.internal:8080
+	}
+
+	@navidrome host navidrome.aio.{$BASE_DOMAIN}
+	handle @navidrome {
+		reverse_proxy host.containers.internal:4533
+	}
+
 	handle {
 		respond 404
 	}
